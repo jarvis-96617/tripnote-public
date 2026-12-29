@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>旅圖 TripNote — 免費手機旅遊行程規劃</title>
+    <meta name="description" content="使用 Google 帳號免費登入，打造屬於自己的手機旅遊行程、交通指南、住宿、採買、分帳記帳與待辦清單，支援旅伴即時協作。">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="旅圖 TripNote">
+    <meta name="theme-color" content="#3f3f46">
+
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="icon.svg">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;800&display=swap" rel="stylesheet">
+
+    <!-- 第三方輕量 CDN（皆為免費公開） -->
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/viewerjs/1.11.6/viewer.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/viewerjs/1.11.6/viewer.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
+
+    <!-- Firebase 官方 SDK（僅使用免費 Spark 方案的 Auth + Realtime Database，免開付費 Storage） -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <!-- 載入畫面 -->
+    <div id="splash-screen">
+        <div class="splash-card">
+            <img src="icon.svg" alt="旅圖 TripNote" class="splash-logo">
+            <h2>旅圖 TripNote</h2>
+            <p id="splash-msg">正在初始化應用...</p>
+            <div class="progress-container">
+                <div id="splash-progress" class="progress-bar"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 全域輕提示 -->
+    <div id="toast-msg"></div>
+
+    <!-- =====================================================================
+         1️⃣ 登入畫面（公開版入口）
+         ===================================================================== -->
+    <section id="view-auth" class="auth-screen hidden">
+        <div class="auth-card">
+            <img src="icon.svg" alt="旅圖 TripNote" class="auth-logo">
+            <h1 class="auth-title">旅圖 TripNote</h1>
+            <p class="auth-subtitle">登入 Google 帳號，在手機上免費規劃你的專屬旅遊行程，並與旅伴即時協作同步。</p>
+
+            <div class="auth-features">
+                <div class="auth-feat"><span class="material-icons-round">schedule</span>自動推算行程時間</div>
+                <div class="auth-feat"><span class="material-icons-round">group</span>邀請旅伴即時協作</div>
+                <div class="auth-feat"><span class="material-icons-round">savings</span>匯率換算與分帳</div>
+                <div class="auth-feat"><span class="material-icons-round">offline_pin</span>手機 PWA 離線可用</div>
+            </div>
+
+            <button id="btn-google-login" class="google-signin-btn">
+                <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+                </svg>
+                <span>使用 Google 帳號登入</span>
+            </button>
+
+            <button id="btn-demo-login" class="demo-signin-btn">
+                <span class="material-icons-round" style="font-size:17px;">explore</span>
+                <span>先在本機免費體驗（免登入）</span>
+            </button>
+
+            <div id="auth-setup-note" class="auth-setup-note hidden">
+                💡 <b>提示</b>：目前尚未填入 Firebase 專案金鑰，因此 Google 雲端登入暫未啟用。您可以先點擊上方「<b>本機免費體驗</b>」試用所有功能；準備正式上線時，依 <code>SETUP_GUIDE.md</code> 貼上免費 Firebase 設定即可啟用 Google 登入！
+            </div>
+
+            <div class="auth-free-badge">
+                <span class="material-icons-round" style="font-size:14px; color:#10b981;">verified_user</span>
+                每人資料獨立加密隔離・完全免費使用
+            </div>
+        </div>
+    </section>
+
+    <!-- =====================================================================
+         2️⃣ 我的行程大廳（多行程管理）
+         ===================================================================== -->
+    <section id="view-lobby" class="lobby-wrap hidden">
+        <header class="lobby-header">
+            <div class="user-chip">
+                <div id="lobby-user-avatar" class="user-avatar">旅</div>
+                <div style="min-width:0;">
+                    <div id="lobby-user-name" class="user-name">旅人</div>
+                    <div id="lobby-user-email" class="user-email"></div>
+                </div>
+            </div>
+            <div style="display:flex; gap:6px; flex-shrink:0;">
+                <button class="icon-chip-btn" id="btn-lobby-dark" title="深色模式"><span class="material-icons-round" style="font-size:18px;">dark_mode</span></button>
+                <button class="icon-chip-btn" id="btn-lobby-import" title="匯入備份檔（支援舊版古京阪備份）"><span class="material-icons-round" style="font-size:18px;">upload_file</span></button>
+                <button class="icon-chip-btn danger" id="btn-lobby-signout" title="登出"><span class="material-icons-round" style="font-size:18px;">logout</span></button>
+            </div>
+        </header>
+
+        <div id="lobby-demo-banner" class="lobby-banner hidden">
+            🧪 <b>本機體驗模式</b>：資料目前儲存在這台裝置的瀏覽器內。完成免費 Firebase 設定後即可用 Google 帳號跨裝置雲端同步與旅伴協作。
+        </div>
+
+        <div class="lobby-actions-row">
+            <button id="btn-create-trip" class="primary-pill-btn">
+                <span class="material-icons-round" style="font-size:19px;">add_circle</span>
+                建立新旅遊行程
+            </button>
+            <button id="btn-create-sample" class="secondary-pill-btn" title="建立東京範例行程">
+                <span class="material-icons-round" style="font-size:17px;">auto_awesome</span>
+                範例
+            </button>
+        </div>
+
+        <div class="flex-between" style="margin: 4px 4px 10px;">
+            <span style="font-size:13px; font-weight:800; color:var(--text-muted);">我的旅遊行程</span>
+            <span id="lobby-trip-count" style="font-size:11.5px; font-weight:800; color:var(--text-muted);">0 個行程</span>
+        </div>
+
+        <div id="lobby-trip-list" class="trip-grid"></div>
+    </section>
+
+    <!-- =====================================================================
+         3️⃣ 行程工作區（6 大分頁完整功能）
+         ===================================================================== -->
+    <section id="view-trip" class="trip-shell hidden">
+        <!-- 公開唯讀分享頂部提示 -->
+        <div id="public-share-banner" class="public-share-banner hidden">
+            <span><span class="material-icons-round" style="font-size:15px; vertical-align:middle;">visibility</span> 唯讀分享行程（僅供檢視）</span>
+            <button class="manual-save-btn" id="btn-public-make-own" style="background:var(--accent-color); height:26px; padding:0 10px;">我也要免費做行程</button>
+        </div>
+
+        <!-- Hero 封面區 -->
+        <div class="hero-wrap">
+            <div class="hero" id="trip-hero">
+                <div class="hero-top-row">
+                    <button id="btn-back-lobby" class="hero-back-btn">
+                        <span class="material-icons-round" style="font-size:15px;">arrow_back</span>
+                        我的行程
+                    </button>
+                    <div id="trip-members-pill" class="trip-badge hidden"></div>
+                </div>
+                <div>
+                    <h1 id="hero-title" class="editable" contenteditable="true">我的旅遊行程</h1>
+                    <p id="hero-subtitle" class="editable" contenteditable="true">點此編輯日期與旅伴資訊</p>
+                </div>
+            </div>
+            <div id="exchange-rate-display" class="exchange-pill" title="點擊切換外幣">
+                <span id="curr-label">JPY</span> <span style="color:#fcd34d; margin-left:4px;" id="rate-num">載入中</span>
+            </div>
+        </div>
+
+        <!-- 全域控制列 -->
+        <div class="global-controls" id="global-controls">
+            <div class="flex-between" style="width:100%; gap:6px;">
+                <div class="hide-scrollbar" style="display:flex; gap:6px; overflow-x:auto;">
+                    <button id="btn-toggle-edit" class="manual-save-btn" title="解鎖/鎖定編輯">
+                        <span class="material-icons-round" id="edit-toggle-icon" style="font-size:15px;">lock</span>
+                        <span id="edit-toggle-label">唯讀</span>
+                    </button>
+                    <button id="btn-manual-save" class="manual-save-btn edit-only" style="background:#0284c7;" title="立即儲存">
+                        <span class="material-icons-round" style="font-size:15px;">save</span>
+                    </button>
+                    <button id="btn-undo" class="manual-save-btn edit-only" style="background:#71717a;" title="復原">
+                        <span class="material-icons-round" style="font-size:15px;">undo</span>
+                    </button>
+                    <button id="btn-redo" class="manual-save-btn edit-only" style="background:#71717a;" title="重做">
+                        <span class="material-icons-round" style="font-size:15px;">redo</span>
+                    </button>
+                    <button id="btn-toggle-more" class="manual-save-btn" style="background:#3f3f46;" title="更多選項">
+                        <span class="material-icons-round" id="more-options-icon" style="font-size:15px;">more_vert</span>
+                    </button>
+                </div>
+                <div id="sync-status" style="font-size:10.5px; font-weight:800; color:var(--text-muted); display:flex; align-items:center; gap:3px; white-space:nowrap;">
+                    <span class="material-icons-round" style="font-size:14px; color:#10b981;">cloud_done</span>
+                    <span>已就緒</span>
+                </div>
+            </div>
+
+            <div id="more-options-bar" class="hide-scrollbar hidden" style="display:flex; gap:6px; overflow-x:auto; margin-top:8px; padding-top:8px; border-top:1px dashed var(--card-border);">
+                <button id="btn-open-share" class="manual-save-btn" style="background:#0284c7;"><span class="material-icons-round" style="font-size:14px;">share</span>分享與協作</button>
+                <button id="btn-open-settings" class="manual-save-btn edit-only" style="background:#52525b;"><span class="material-icons-round" style="font-size:14px;">tune</span>行程設定</button>
+                <button id="btn-trip-dark" class="manual-save-btn" style="background:#3f3f46;"><span class="material-icons-round" style="font-size:14px;">dark_mode</span>夜間</button>
+                <button id="btn-export-pdf" class="manual-save-btn" style="background:#0d9488;"><span class="material-icons-round" style="font-size:14px;">picture_as_pdf</span>列印 PDF</button>
+                <button id="btn-export-json" class="manual-save-btn" style="background:#d97706;"><span class="material-icons-round" style="font-size:14px;">download</span>匯出備份</button>
+                <span id="photo-quota-pill" class="manual-save-btn" style="background:rgba(128,128,128,0.2); color:var(--text-main); cursor:default;"><span class="material-icons-round" style="font-size:14px;">photo_library</span><span id="photo-quota-text">0/25</span></span>
+            </div>
+        </div>
+
+        <!-- 6 大分頁內容區 -->
+        <main class="container" id="trip-tabs-root">
+            <!-- 1. 行程 -->
+            <div id="tab-itinerary" class="tab-content active">
+                <div id="day-tabs-container" class="day-tabs-wrapper"></div>
+                <div id="itinerary-days-container"></div>
+                <button id="btn-add-day" class="add-btn primary edit-only">
+                    <span class="material-icons-round" style="font-size:18px;">add_circle</span> 新增天數區塊
+                </button>
+            </div>
+
+            <!-- 2. 交通 -->
+            <div id="tab-transport" class="tab-content">
+                <div class="glass-card">
+                    <h2 class="section-title"><span class="material-icons-round" style="font-size:18px;">directions_transit</span> 交通票券與指南</h2>
+                    <div id="transport-list"></div>
+                    <button id="btn-add-transport" class="add-btn edit-only">+ 新增交通指南</button>
+                </div>
+            </div>
+
+            <!-- 3. 住宿 -->
+            <div id="tab-hotel" class="tab-content">
+                <div id="hotel-list"></div>
+                <button id="btn-add-hotel" class="add-btn primary edit-only">+ 新增住宿區塊</button>
+            </div>
+
+            <!-- 4. 購物 -->
+            <div id="tab-shopping" class="tab-content">
+                <div class="glass-card">
+                    <h2 class="section-title"><span class="material-icons-round" style="font-size:18px;">shopping_bag</span> 採買清單</h2>
+                    <div id="shopping-list"></div>
+                    <button id="btn-add-shopping" class="add-btn edit-only">+ 新增採買項目</button>
+                </div>
+            </div>
+
+            <!-- 5. 預算與分帳 -->
+            <div id="tab-budget" class="tab-content">
+                <div class="glass-card" style="padding:10px;">
+                    <h2 class="section-title" style="margin-bottom:6px;"><span class="material-icons-round" style="font-size:18px;">receipt_long</span> 記帳與分帳系統</h2>
+                    <div class="budget-payers-panel" style="margin-bottom:8px;">
+                        <div style="font-size:11px; color:var(--text-muted); margin-bottom:5px; font-weight:800;">付款人清單：</div>
+                        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px;">
+                            <div id="payer-tags-container" style="display:inline-flex; flex-wrap:wrap; gap:5px;"></div>
+                            <button id="btn-add-payer" class="btn-nav edit-only" style="background:rgba(128,128,128,0.12); color:var(--primary-color);">+ 新增付款人</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; margin-bottom:6px;">
+                        <button id="btn-add-budget" class="add-btn edit-only" style="margin-top:0;">+ 新增記帳</button>
+                        <button id="btn-import-moze" class="add-btn edit-only" style="margin-top:0;"><span class="material-icons-round" style="font-size:16px;">upload_file</span> 匯入 MOZE CSV</button>
+                    </div>
+                    <table id="budget-table">
+                        <thead><tr><th>日期</th><th>項目</th><th>付款人</th><th>分攤</th><th>金額</th><th>發票</th></tr></thead>
+                        <tbody id="budget-tbody"></tbody>
+                    </table>
+                    <div id="budget-result" style="margin-top:10px; padding-top:10px; border-top:2px dashed rgba(128,128,128,0.15); line-height:1.5;"></div>
+                </div>
+            </div>
+
+            <!-- 6. 待辦 -->
+            <div id="tab-todo" class="tab-content">
+                <div class="glass-card">
+                    <h2 class="section-title"><span class="material-icons-round" style="font-size:18px;">book_online</span> 預訂類</h2>
+                    <div id="booking-list"></div>
+                    <button id="btn-add-booking" class="add-btn edit-only">+ 新增預訂項目</button>
+                </div>
+                <div class="glass-card">
+                    <div class="flex-between" style="margin-bottom:8px;">
+                        <h2 class="section-title" style="margin-bottom:0;"><span class="material-icons-round" style="font-size:18px;">luggage</span> 事前準備類</h2>
+                        <div style="display:flex; align-items:center; gap:5px;">
+                            <select id="todo-person-select" style="border:1.5px solid var(--primary-color); color:var(--primary-color); background:transparent; font-weight:800; border-radius:50px; padding:3px 10px; font-size:11.5px;"></select>
+                            <span id="btn-del-todo-person" class="material-icons-round edit-only" style="font-size:20px; color:var(--danger-color); cursor:pointer;" title="刪除此人員清單">delete</span>
+                        </div>
+                    </div>
+                    <button id="btn-add-todo-person" class="add-btn primary edit-only" style="margin-bottom:8px;">+ 拷貝建立新人員清單</button>
+                    <div id="person-todo-container"></div>
+                    <button id="btn-add-todo-category" class="add-btn edit-only">+ 新增分類標題</button>
+                </div>
+            </div>
+        </main>
+
+        <!-- 底部導覽列 -->
+        <nav class="bottom-nav" id="bottom-nav">
+            <div class="nav-item active" data-tab="tab-itinerary"><span class="material-icons-round">format_list_bulleted</span>行程</div>
+            <div class="nav-item" data-tab="tab-transport"><span class="material-icons-round">directions_transit</span>交通</div>
+            <div class="nav-item" data-tab="tab-hotel"><span class="material-icons-round">bed</span>住宿</div>
+            <div class="nav-item" data-tab="tab-shopping"><span class="material-icons-round">shopping_cart</span>購物</div>
+            <div class="nav-item" data-tab="tab-budget"><span class="material-icons-round">savings</span>預算</div>
+            <div class="nav-item" data-tab="tab-todo"><span class="material-icons-round">checklist</span>待辦</div>
+        </nav>
+    </section>
+
+    <!-- 隱藏檔案上傳器 -->
+    <input type="file" id="hidden-image-input" accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple class="hidden">
+    <input type="file" id="hidden-backup-input" accept=".json,.txt" class="hidden">
+    <input type="file" id="hidden-moze-input" accept=".csv,text/csv,text/plain" class="hidden">
+
+    <!-- 動態彈窗容器 -->
+    <div id="modal-root"></div>
+
+    <!-- 應用程式腳本 -->
+    <script src="firebase-config.js"></script>
+    <script src="js/state.js"></script>
+    <script src="js/backend.js"></script>
+    <script src="js/app.js"></script>
+
+    <!-- Service Worker 離線快取註冊 -->
+    <script>
+        if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            });
+        }
+    </script>
+</body>
+</html>
