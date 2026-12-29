@@ -16,7 +16,7 @@ window.TripBackend = (function () {
     const INVITE_DAYS = cfg.INVITE_EXPIRE_DAYS || 7;
     const LOCK_TIMEOUT_MS = 180000;
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-    const DRIVE_FOLDER_NAME = 'TripNote Photos';
+    const DRIVE_FOLDER_NAME = 'TabiKaro Photos';
 
     let auth = null;
     let db = null;
