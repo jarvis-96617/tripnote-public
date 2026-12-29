@@ -388,15 +388,18 @@ window.TripBackend = (function () {
     }
 
     // =====================================================================
-    // 🔄 即時同步、離線快取回退與單格原子更新
+    // 🔄 即時同步、獨立核取狀態 (checks)、離線快取回退
     // =====================================================================
-    function subscribeTrip(tripId, { onData, onLock, onMembers, onError, onOfflineFallback }) {
+    function subscribeTrip(tripId, { onData, onChecks, onLock, onMembers, onError, onOfflineFallback }) {
         if (mode === 'firebase' && db) {
-            // 先檢查是否完全離線 → 立刻用本機快取開啟！
             if (isOffline()) {
-                localforage.getItem(`tn_cache_${tripId}`).then((cached) => {
+                Promise.all([
+                    localforage.getItem(`tn_cache_${tripId}`),
+                    localforage.getItem(`tn_checks_${tripId}`)
+                ]).then(([cached, cachedChecks]) => {
                     if (cached) {
                         if (onOfflineFallback) onOfflineFallback();
+                        if (onChecks) onChecks(cachedChecks || {});
                         if (onData) onData(window.TripState.normalizeTripData(cached, tripId));
                     } else if (onError) {
                         onError(new Error('目前離線且本機尚未快取此行程，請連上網路後開啟一次即可離線瀏覽。'));
@@ -407,15 +410,17 @@ window.TripBackend = (function () {
 
             let gotRemote = false;
             const dataRef = db.ref(`trips/${tripId}/data`);
+            const checksRef = db.ref(`trips/${tripId}/checks`);
             const lockRef = db.ref(`trips/${tripId}/lock`);
             const membersRef = db.ref(`trips/${tripId}/members`);
 
-            // 若 3.5 秒還沒收到雲端資料（如高鐵/地鐵弱網），先顯示本機快取不卡死
             const fallbackTimer = setTimeout(async () => {
                 if (gotRemote) return;
                 const cached = await localforage.getItem(`tn_cache_${tripId}`).catch(() => null);
+                const cachedChecks = await localforage.getItem(`tn_checks_${tripId}`).catch(() => ({}));
                 if (cached && !gotRemote) {
                     if (onOfflineFallback) onOfflineFallback();
+                    if (onChecks) onChecks(cachedChecks || {});
                     if (onData) onData(window.TripState.normalizeTripData(cached, tripId));
                 }
             }, 3500);
@@ -431,7 +436,6 @@ window.TripBackend = (function () {
                 const normalized = window.TripState.normalizeTripData(val, tripId);
                 localforage.setItem(`tn_cache_${tripId}`, normalized).catch(() => {});
 
-                // 同步更新協作者自己大廳裡的標題/副標題/天數摘要
                 if (currentUser && !currentUser.isDemo) {
                     db.ref(`userTrips/${currentUser.uid}/${tripId}`)
                         .update({
@@ -446,13 +450,17 @@ window.TripBackend = (function () {
                 }
                 if (onData) onData(normalized);
             };
+            const checksHandler = (snap) => {
+                const map = snap.val() || {};
+                localforage.setItem(`tn_checks_${tripId}`, map).catch(() => {});
+                if (onChecks) onChecks(map);
+            };
             const lockHandler = (snap) => { if (onLock) onLock(snap.val()); };
             const membersHandler = (snap) => { if (onMembers) onMembers(snap.val() || {}); };
 
             dataRef.on('value', dataHandler, async (err) => {
                 clearTimeout(fallbackTimer);
                 if (err && err.code === 'PERMISSION_DENIED') {
-                    // 已被移出協作時，順手清掉無效的大廳紀錄
                     if (currentUser) {
                         db.ref(`userTrips/${currentUser.uid}/${tripId}`).remove().catch(() => {});
                     }
@@ -467,25 +475,63 @@ window.TripBackend = (function () {
                     onError(err);
                 }
             });
+            checksRef.on('value', checksHandler);
             lockRef.on('value', lockHandler);
             membersRef.on('value', membersHandler);
 
             return () => {
                 clearTimeout(fallbackTimer);
                 dataRef.off('value', dataHandler);
+                checksRef.off('value', checksHandler);
                 lockRef.off('value', lockHandler);
                 membersRef.off('value', membersHandler);
             };
         }
 
-        demoGetTrip(tripId).then((val) => {
+        Promise.all([demoGetTrip(tripId), localforage.getItem(`tn_demo_checks_${tripId}`)]).then(([val, checks]) => {
             if (!val) { if (onError) onError(new Error('找不到此行程')); return; }
+            if (onChecks) onChecks(checks || {});
             if (onData) onData(window.TripState.normalizeTripData(val, tripId));
             if (onMembers && currentUser) {
                 onMembers({ [currentUser.uid]: { role: 'owner', name: currentUser.displayName, email: currentUser.email } });
             }
         });
         return () => {};
+    }
+
+    async function fetchTripOnce(tripId) {
+        if (mode === 'firebase' && db) {
+            const [dataSnap, checksSnap] = await Promise.all([
+                db.ref(`trips/${tripId}/data`).once('value'),
+                db.ref(`trips/${tripId}/checks`).once('value')
+            ]);
+            const val = dataSnap.val();
+            if (!val) return null;
+            return {
+                tripData: window.TripState.normalizeTripData(val, tripId),
+                checks: checksSnap.val() || {}
+            };
+        }
+        const val = await demoGetTrip(tripId);
+        const checks = (await localforage.getItem(`tn_demo_checks_${tripId}`)) || {};
+        return val ? { tripData: window.TripState.normalizeTripData(val, tripId), checks } : null;
+    }
+
+    /**
+     * 🎯 獨立核取狀態更新 (trips/{tripId}/checks/{itemId})：
+     * 與 trips/{tripId}/data 完全解耦，絕不被編輯者的整份存檔覆蓋，也不受拖曳排序位移影響！
+     */
+    async function setItemCheck(tripId, itemId, checked) {
+        if (!tripId || !itemId) return false;
+        const val = !!checked;
+        if (mode === 'firebase' && db) {
+            await db.ref(`trips/${tripId}/checks/${itemId}`).set(val);
+            return true;
+        }
+        const cur = (await localforage.getItem(`tn_demo_checks_${tripId}`)) || {};
+        cur[itemId] = val;
+        await localforage.setItem(`tn_demo_checks_${tripId}`, cur);
+        return true;
     }
 
     async function saveTripData(tripId, tripData, user) {
@@ -965,7 +1011,9 @@ window.TripBackend = (function () {
         duplicateTrip,
         deleteOrLeaveTrip,
         subscribeTrip,
+        fetchTripOnce,
         saveTripData,
+        setItemCheck,
         updateTripField,
         acquireLock,
         forceTakeoverLock,
