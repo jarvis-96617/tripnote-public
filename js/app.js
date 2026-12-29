@@ -27,6 +27,10 @@
     let redoStack = [];
     let sortableInstances = [];
     let allRatesToTWD = { TWD: 1, JPY: 0.21, KRW: 0.024, USD: 32.5, EUR: 35.0, THB: 0.92, HKD: 4.15, SGD: 24.0 };
+    try {
+        const cachedRates = JSON.parse(localStorage.getItem('tripnote_cached_rates') || 'null');
+        if (cachedRates && typeof cachedRates === 'object') Object.assign(allRatesToTWD, cachedRates);
+    } catch (e) {}
     let pendingUploadTarget = null;
     let privacyUnlockedForTrip = new Set();
     let isTripOfflineView = false;
@@ -258,6 +262,7 @@
                         if (data.rates[c] > 0) allRatesToTWD[c] = 1 / data.rates[c];
                     });
                     allRatesToTWD.TWD = 1;
+                    try { localStorage.setItem('tripnote_cached_rates', JSON.stringify(allRatesToTWD)); } catch (e) {}
                     updateExchangeRateDisplay();
                     if (currentTrip && activeTab === 'tab-budget') renderBudgetSummary();
                 }
@@ -406,10 +411,14 @@
     function renderAuthView() {
         const configured = B.isFirebaseConfigured();
         const inApp = isInAppBrowser();
+        let hasPendingInvite = false;
+        try { hasPendingInvite = !!sessionStorage.getItem('tripnote_pending_invite'); } catch (e) {}
         const note = $('auth-setup-note');
+        const invBanner = $('auth-invite-banner');
         const inAppWarn = $('inapp-browser-warning');
         const gBtn = $('btn-google-login');
         if (note) note.classList.toggle('hidden', configured);
+        if (invBanner) invBanner.classList.toggle('hidden', !hasPendingInvite);
         if (inAppWarn) inAppWarn.classList.toggle('hidden', !inApp);
         if (gBtn) {
             gBtn.disabled = false;
@@ -423,6 +432,7 @@
             const res = await B.loadPublicShare(token);
             isPublicView = true;
             isEditMode = false;
+            currentChecks = {};
             currentTripId = res.tripData.meta.id;
             currentTrip = res.tripData;
             publicImagesMap = res.images || {};
@@ -3426,6 +3436,13 @@
             const name = currentTrip.budget.payers[idx];
             if (currentTrip.budget.payers.length <= 1) {
                 showToast('至少需保留一位付款人', true);
+                return;
+            }
+            const usedCount = (currentTrip.budget.items || []).filter(
+                (r) => r.payer === name || (Array.isArray(r.splitMembers) && r.splitMembers.includes(name))
+            ).length;
+            if (usedCount > 0) {
+                showToast(`「${name}」仍有 ${usedCount} 筆記帳或分攤紀錄，請先更改該筆記帳的付款／分攤人再刪除`, true);
                 return;
             }
             if (confirm(`確定刪除付款人「${name}」嗎？`)) {
