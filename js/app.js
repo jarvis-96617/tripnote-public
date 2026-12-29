@@ -679,7 +679,7 @@
             </div>
             <div style="font-size:13px; line-height:1.6; color:var(--text-main); margin-bottom:12px;">
                 這將會<b>永久刪除</b>您在此 APP 中擁有的所有行程、分享連結、協作邀請與帳號資料，且無法復原。<br>
-                <span style="font-size:11.5px; color:var(--text-muted);">（您存於 Google Drive 的 <code>TripNote Photos</code> 資料夾照片可另行於 Google 雲端硬碟自行決定是否保留或刪除。）</span>
+                <span style="font-size:11.5px; color:var(--text-muted);">（您存於 Google Drive 的 <code>TabiKaro Photos</code> 資料夾照片可另行於 Google 雲端硬碟自行決定是否保留或刪除。）</span>
             </div>
             <div class="form-group">
                 <label class="form-label">請輸入 <b>DELETE</b> 確認永久刪除</label>
