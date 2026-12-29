@@ -84,9 +84,12 @@ window.TripBackend = (function () {
         } catch (e) {}
     }
 
-    function buildGoogleProvider() {
+    // 🎯 漸進式授權：預設僅要求基本登入（不彈 Google 未驗證警告），真正上傳照片時才請求 drive.file！
+    function buildGoogleProvider(includeDrive = false) {
         const provider = new firebase.auth.GoogleAuthProvider();
-        provider.addScope(DRIVE_SCOPE);
+        if (includeDrive) {
+            provider.addScope(DRIVE_SCOPE);
+        }
         provider.setCustomParameters({ prompt: 'select_account' });
         return provider;
     }
@@ -174,17 +177,10 @@ window.TripBackend = (function () {
 
     async function signInWithGoogle() {
         if (mode !== 'firebase' || !auth) throw new Error('FIREBASE_NOT_CONFIGURED');
-        const provider = buildGoogleProvider();
-        const isStandalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
+        // 首次登入不附帶 Drive 權限 → 零警告畫面；且優先用 Popup 徹底解決 iOS 跨網域 Redirect 鬼打牆！
+        const provider = buildGoogleProvider(false);
         try {
-            if (isStandalone) {
-                await auth.signInWithRedirect(provider);
-                return;
-            }
-            const res = await auth.signInWithPopup(provider);
-            if (res && res.credential && res.credential.accessToken) {
-                saveDriveToken(res.credential.accessToken);
-            }
+            await auth.signInWithPopup(provider);
         } catch (err) {
             if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') {
                 await auth.signInWithRedirect(provider);
@@ -201,14 +197,24 @@ window.TripBackend = (function () {
         if (mode !== 'firebase' || !auth || !auth.currentUser) {
             throw new Error('請先登入 Google 帳號才能上傳照片至 Google 雲端硬碟。');
         }
-        const provider = buildGoogleProvider();
+        const provider = buildGoogleProvider(true);
         if (currentUser && currentUser.email) {
             provider.setCustomParameters({ login_hint: currentUser.email });
         }
-        const res = await auth.currentUser.reauthenticateWithPopup(provider);
-        if (res && res.credential && res.credential.accessToken) {
-            saveDriveToken(res.credential.accessToken);
-            return driveAccessToken;
+        try {
+            const res = await auth.currentUser.reauthenticateWithPopup(provider);
+            if (res && res.credential && res.credential.accessToken) {
+                saveDriveToken(res.credential.accessToken);
+                return driveAccessToken;
+            }
+        } catch (err) {
+            if (err && err.code === 'auth/popup-closed-by-user') {
+                throw new Error('已取消 Google 雲端硬碟授權。');
+            }
+            if (err && err.code === 'auth/popup-blocked') {
+                throw new Error('瀏覽器封鎖了授權視窗，請允許彈出視窗後再點一次上傳照片。');
+            }
+            throw err;
         }
         throw new Error('未能取得 Google 雲端硬碟存取權限，請再試一次。');
     }
@@ -512,6 +518,11 @@ window.TripBackend = (function () {
             });
             if (user) {
                 await db.ref(`userTrips/${user.uid}/${tripId}`).update(summary).catch(() => {});
+            }
+            // 🔄 若此行程已開啟「固定公開唯讀分享連結」，自動同步最新內容到該網址！
+            const ps = clean.meta && clean.meta.publicShare;
+            if (ps && ps.active && ps.token) {
+                syncPublicShareSnapshot(tripId, clean, ps.token, ps.days, user).catch(() => {});
             }
             return true;
         }
@@ -827,15 +838,13 @@ window.TripBackend = (function () {
         await db.ref(`trips/${tripId}/members/${memberUid}`).remove();
     }
 
-    async function createPublicShare(tripId, tripData, selectedDayIndexes, user) {
-        if (mode !== 'firebase' || !db) throw new Error('公開唯讀分享網址僅於 Google 雲端登入模式提供。');
-        const token = window.TripState.genToken(20);
+    async function syncPublicShareSnapshot(tripId, tripData, token, selectedDayIndexes, user) {
+        if (mode !== 'firebase' || !db || !token) return;
         const daysToShare =
-            selectedDayIndexes && selectedDayIndexes.length
+            Array.isArray(selectedDayIndexes) && selectedDayIndexes.length
                 ? selectedDayIndexes.map((idx) => tripData.days[idx]).filter(Boolean)
                 : tripData.days;
 
-        // 照片存於 Google Drive，此處僅存輕量純 JSON 快照（絕不塞 base64 吃流量）
         const snapshot = {
             schemaVersion: 2,
             meta: {
@@ -856,14 +865,42 @@ window.TripBackend = (function () {
 
         await db.ref(`publicShares/${token}`).set({
             tripId,
-            ownerUid: user ? user.uid : '',
+            ownerUid: user ? user.uid : tripData.meta.ownerUid || '',
             updatedAt: Date.now(),
             snapshot
         });
         await db.ref(`trips/${tripId}/sharesIndex/${token}`).set(true);
+    }
+
+    async function createPublicShare(tripId, tripData, selectedDayIndexes, user, forceNewToken = false) {
+        if (mode !== 'firebase' || !db) throw new Error('公開唯讀分享網址僅於 Google 雲端登入模式提供。');
+        const existing = tripData.meta && tripData.meta.publicShare;
+        if (forceNewToken && existing && existing.token) {
+            await db.ref(`publicShares/${existing.token}`).remove().catch(() => {});
+            await db.ref(`trips/${tripId}/sharesIndex/${existing.token}`).remove().catch(() => {});
+        }
+        const token = (!forceNewToken && existing && existing.active && existing.token)
+            ? existing.token
+            : window.TripState.genToken(20);
+
+        await syncPublicShareSnapshot(tripId, tripData, token, selectedDayIndexes, user);
+        const daysVal = Array.isArray(selectedDayIndexes) && selectedDayIndexes.length ? selectedDayIndexes : 'all';
+        tripData.meta.publicShare = { token, days: daysVal, active: true, updatedAt: Date.now() };
+        await db.ref(`trips/${tripId}/data/meta/publicShare`).set(tripData.meta.publicShare).catch(() => {});
 
         const base = window.location.origin + window.location.pathname;
         return `${base}?view=${token}&openExternalBrowser=1`;
+    }
+
+    async function revokePublicShare(tripId, tripData) {
+        if (mode !== 'firebase' || !db) return;
+        const ps = tripData.meta && tripData.meta.publicShare;
+        if (ps && ps.token) {
+            await db.ref(`publicShares/${ps.token}`).remove().catch(() => {});
+            await db.ref(`trips/${tripId}/sharesIndex/${ps.token}`).remove().catch(() => {});
+        }
+        tripData.meta.publicShare = null;
+        await db.ref(`trips/${tripId}/data/meta/publicShare`).remove().catch(() => {});
     }
 
     async function loadPublicShare(token) {
@@ -943,6 +980,7 @@ window.TripBackend = (function () {
         acceptInvite,
         removeMember,
         createPublicShare,
+        revokePublicShare,
         loadPublicShare,
         deleteAccountAndAllData,
         MAX_TRIPS,
