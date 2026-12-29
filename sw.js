@@ -1,8 +1,9 @@
-const CACHE_NAME = 'tripnote-public-v2';
+const CACHE_NAME = 'tripnote-public-v3';
 
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
+    './privacy.html',
     './manifest.json',
     './icon.svg',
     './firebase-config.js',
@@ -32,7 +33,7 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
     const url = event.request.url;
 
-    // 🚫 不快取 Firebase、Google Auth、即時匯率 API 與字體
+    // 🚫 不快取 Firebase、Google Auth/Drive API、即時匯率 API
     if (
         url.includes('firebasedatabase.app') ||
         url.includes('firebaseio.com') ||
@@ -40,7 +41,7 @@ self.addEventListener('fetch', (event) => {
         url.includes('gstatic.com') ||
         url.includes('accounts.google.com') ||
         url.includes('exchangerate-api.com') ||
-        url.includes('tinyurl.com')
+        url.includes('lh3.googleusercontent.com')
     ) {
         return;
     }
