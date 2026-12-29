@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>隱私權政策與使用說明 — 旅圖 TripNote</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Noto Sans TC', -apple-system, sans-serif; }
+        body { background: #f4f4f5; color: #27272a; line-height: 1.75; padding: 24px 16px 48px; }
+        .wrap { max-width: 720px; margin: 0 auto; background: #ffffff; border-radius: 24px; padding: 28px 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.05); }
+        h1 { font-size: 22px; font-weight: 800; margin-bottom: 6px; }
+        .meta { font-size: 12px; color: #71717a; font-weight: 600; margin-bottom: 20px; }
+        h2 { font-size: 16px; font-weight: 800; margin: 22px 0 8px; color: #0284c7; }
+        p, li { font-size: 14px; color: #3f3f46; margin-bottom: 8px; }
+        ul { padding-left: 20px; }
+        .box { background: #fef3c7; border-left: 4px solid #f59e0b; padding: 12px 14px; border-radius: 10px; margin: 14px 0; font-size: 13px; color: #92400e; font-weight: 600; }
+        .back-link { display: inline-block; margin-top: 22px; padding: 10px 18px; border-radius: 50px; background: #27272a; color: #fff; text-decoration: none; font-size: 13px; font-weight: 800; }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <h1>旅圖 TripNote 隱私權政策與使用條款</h1>
+        <div class="meta">最後更新日期：2026 年 12 月 29 日</div>
+
+        <p>歡迎使用「旅圖 TripNote」（以下稱「本服務」）。本服務為免費提供之個人與旅伴旅遊行程規劃工具。我們重視您的隱私權，特此說明本服務如何存取、使用及保護您的資料。</p>
+
+        <h2>1. 我們收集與儲存哪些資料？</h2>
+        <ul>
+            <li><strong>Google 帳號基本資料</strong>：登入時透過 Firebase Authentication 取得您的顯示名稱、電子郵件地址、頭像與唯一識別碼 (UID)，僅用於帳號識別與旅伴協作成員顯示。</li>
+            <li><strong>行程文字資料</strong>：您建立的行程、交通、住宿、採買、記帳與待辦文字內容，儲存於 Google Firebase Realtime Database，並透過資料庫安全規則嚴格隔離，僅您本人與您主動邀請的協作旅伴可存取。</li>
+            <li><strong>照片與發票（Google Drive）</strong>：本服務僅申請 Google Drive 的非敏感權限 <code>https://www.googleapis.com/auth/drive.file</code>。本服務<strong>僅能存取您透過本服務自行上傳的圖片檔案</strong>（存於您本人 Google 雲端硬碟中的 <code>TripNote Photos</code> 資料夾），完全無法讀取、瀏覽或修改您 Google Drive 內的任何其他檔案。</li>
+        </ul>
+
+        <div class="box">
+            ⚠️ <strong>資訊安全提醒</strong>：本服務屬於免費個人開發工具，雲端文字資料以一般資料庫形式儲存，並無端對端加密。為了您的資安，請勿在備註、住宿或記帳欄位中填寫信用卡卡號、安全碼、銀行密碼、身分證字號或護照影本等高度機密個資。
+        </div>
+
+        <h2>2. 分享與旅伴協作</h2>
+        <ul>
+            <li><strong>公開唯讀分享連結</strong>：當您主動建立公開唯讀分享連結時，任何取得該網址的人皆可免登入瀏覽您勾選分享的天數內容（不包含您的記帳、住宿與待辦）。</li>
+            <li><strong>旅伴協作邀請</strong>：邀請連結預設 7 天自動失效，您亦可隨時在「分享與協作」中一鍵作廢舊連結或移除旅伴權限。</li>
+            <li><strong>照片可見性</strong>：透過本服務上傳至您 Google Drive 的行程照片會設為「知道連結的使用者可檢視」，以便您與旅伴在手機上順暢載入縮圖。刪除照片時本服務會嘗試自您的 Google Drive 一併移除。</li>
+        </ul>
+
+        <h2>3. 第三方服務</h2>
+        <ul>
+            <li><strong>Google Firebase</strong>：提供 Google 帳號認證與雲端即時資料庫服務。</li>
+            <li><strong>Google Drive API</strong>：將您上傳的旅遊照片儲存於您自己的 Google 雲端硬碟。</li>
+            <li><strong>ExchangeRate-API</strong>：僅用於查詢公開即時匯率，不傳送任何個人資料。</li>
+        </ul>
+
+        <h2>4. 資料匯出、撤銷授權與刪除帳號</h2>
+        <ul>
+            <li><strong>隨時匯出</strong>：您可在任一行程中點擊「更多選項 → 匯出備份」下載完整 JSON 備份檔。</li>
+            <li><strong>刪除帳號與所有資料</strong>：您可隨時在「我的行程大廳」點擊「刪除帳號」，系統將永久刪除您擁有的所有雲端行程、分享連結、邀請與帳號紀錄。</li>
+            <li><strong>撤銷 Google 存取權</strong>：您亦可隨時前往 <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google 帳號安全性設定</a> 移除「旅圖 TripNote」的授權，並直接從您的 Google Drive 刪除 <code>TripNote Photos</code> 資料夾。</li>
+        </ul>
+
+        <h2>5. 免責聲明</h2>
+        <p>本服務以免費及「現況」提供，雖提供離線快取與備份功能，但無法保證 100% 永不中斷（如免費雲端配額屆滿或網路異常）。建議重要出國行程出發前善用「匯出備份」或「列印 PDF」留存副本。</p>
+
+        <a href="./index.html" class="back-link">← 返回旅圖 TripNote</a>
+    </div>
+</body>
+</html>
