@@ -31,6 +31,61 @@
     let privacyUnlockedForTrip = new Set();
     let isTripOfflineView = false;
     let idleDisconnectTimer = null;
+    let hasPendingLocalSave = false;
+    let pendingRemoteTrip = null;
+
+    function isUserActivelyTyping() {
+        const ae = document.activeElement;
+        if (!ae) return false;
+        const inTrip = $('trip-tabs-root') && $('trip-tabs-root').contains(ae);
+        const inHero = $('trip-hero') && $('trip-hero').contains(ae);
+        if (!inTrip && !inHero) return false;
+        return !!(ae.isContentEditable || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+    }
+
+    function applyPendingRemoteIfAny() {
+        if (!pendingRemoteTrip || isUserActivelyTyping()) return;
+        const incoming = pendingRemoteTrip;
+        pendingRemoteTrip = null;
+        if (isEditMode && hasPendingLocalSave) return;
+        lastSavedSignature = JSON.stringify(incoming);
+        currentTrip = incoming;
+        renderFullTrip();
+        showToast('🔄 已同步旅伴的最新更新');
+    }
+
+    function openPromptModal({ title, label, placeholder = '', defaultValue = '', hint = '', confirmText = '確定', onConfirm }) {
+        openModal(
+            `
+            <div class="modal-title">
+                <span>${S.escHtml(title)}</span>
+                <span class="material-icons-round" style="cursor:pointer;" id="m-close">close</span>
+            </div>
+            <div class="form-group">
+                ${label ? `<label class="form-label">${S.escHtml(label)}</label>` : ''}
+                <input id="pm-input" class="form-input" placeholder="${S.escHtml(placeholder)}" value="${S.escHtml(defaultValue)}">
+                ${hint ? `<div style="font-size:11px; color:var(--text-muted); margin-top:6px; font-weight:600;">${S.escHtml(hint)}</div>` : ''}
+            </div>
+            <div class="modal-btn-row">
+                <button class="modal-btn" id="m-cancel">取消</button>
+                <button class="modal-btn primary" id="pm-ok">${S.escHtml(confirmText)}</button>
+            </div>`,
+            true
+        );
+        const inp = $('pm-input');
+        setTimeout(() => { inp.focus(); inp.select(); }, 40);
+        const submit = () => {
+            const val = inp.value;
+            closeModal();
+            if (onConfirm) onConfirm(val);
+        };
+        $('m-close').onclick = closeModal;
+        $('m-cancel').onclick = closeModal;
+        $('pm-ok').onclick = submit;
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        });
+    }
 
     function isInAppBrowser() {
         const ua = navigator.userAgent || '';
@@ -234,6 +289,11 @@
                 e.preventDefault();
                 if (isEditMode) persistNow(true);
                 else showToast('目前為唯讀模式（點鎖頭即可解鎖編輯）');
+                return;
+            }
+            if (k === 'k') {
+                e.preventDefault();
+                openSearchModal();
                 return;
             }
             const active = document.activeElement;
@@ -683,6 +743,13 @@
                 }
                 const sig = JSON.stringify(tripData);
                 if (sig === lastSavedSignature && !firstLoad) return;
+
+                // 🛡️ 防吃字保護：若目前正在輸入框/行程格內打字，先暫存遠端更新，等離開輸入框再套用！
+                if (!firstLoad && isUserActivelyTyping()) {
+                    pendingRemoteTrip = tripData;
+                    return;
+                }
+
                 lastSavedSignature = sig;
                 currentTrip = tripData;
                 if (currentTrip.meta.ownerUid === currentUser.uid) {
@@ -833,6 +900,7 @@
         if (isPublicView || !currentTrip) return;
         if (!skipHistory) pushUndoSnapshot();
         updatePhotoQuotaUI();
+        hasPendingLocalSave = true;
 
         setSyncStatus('sync', '等待同步...');
         clearTimeout(saveTimer);
@@ -856,6 +924,7 @@
             setSyncStatus('sync', '同步中...');
             lastSavedSignature = JSON.stringify(currentTrip);
             await B.saveTripData(currentTripId, currentTrip, currentUser);
+            hasPendingLocalSave = false;
             setSyncStatus('cloud_done', B.getMode() === 'firebase' ? '雲端已同步' : '本機已儲存');
             if (isManual) showToast('✅ 已儲存');
             return true;
@@ -1332,10 +1401,7 @@
                         <td><input type="text" class="budget-name-input" data-path="${path}" data-field="name" value="${S.escHtml(row.name)}"></td>
                         <td><select class="payer-select" data-path="${path}" data-field="payer">${payerOpts}</select></td>
                         <td>
-                            <select class="split-select" data-path="${path}" data-field="split">
-                                <option value="平分" ${row.split === '平分' ? 'selected' : ''}>平分</option>
-                                <option value="個人" ${row.split === '個人' ? 'selected' : ''}>個人</option>
-                            </select>
+                            <button type="button" class="split-select" data-action="edit-split" data-idx="${idx}" style="cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${S.escHtml(formatSplitLabel(row))}</button>
                         </td>
                         <td style="white-space:nowrap;">
                             <select class="curr-select" data-path="${path}" data-field="currency">${currOpts}</select>
@@ -1662,26 +1728,250 @@
         }
     }
 
+    function formatSplitLabel(row) {
+        if (row.split === '個人') return '個人';
+        if (row.split === '指定') {
+            const members = (row.splitMembers || []).filter(Boolean);
+            if (members.length === 1 && members[0] !== row.payer) return `代墊 ${members[0]}`;
+            if (members.length === 1) return '個人';
+            if (members.length > 1) return `指定 ${members.length}人`;
+        }
+        return '平分';
+    }
+
+    function openBudgetSplitModal(idx) {
+        const row = currentTrip && currentTrip.budget.items[idx];
+        if (!row) return;
+        const payers = currentTrip.budget.payers || [];
+        const selectedSet = new Set(
+            row.split === '指定' && row.splitMembers && row.splitMembers.length
+                ? row.splitMembers
+                : row.split === '個人'
+                ? [row.payer]
+                : payers
+        );
+
+        const checksHtml = payers
+            .map(
+                (p) => `
+                <label class="chip-check">
+                    <input type="checkbox" class="split-member-cb" value="${S.escHtml(p)}" ${selectedSet.has(p) ? 'checked' : ''}>
+                    <span>${S.escHtml(p)}${p === row.payer ? ' (付款人)' : ''}</span>
+                </label>`
+            )
+            .join('');
+
+        openModal(
+            `
+            <div class="modal-title">
+                <span>💸 分攤與代墊設定</span>
+                <span class="material-icons-round" style="cursor:pointer;" id="m-close">close</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700; margin-bottom:10px;">
+                項目：<b>${S.escHtml(row.name || '未命名')}</b>（付款人：${S.escHtml(row.payer)}）
+            </div>
+            <div style="display:flex; gap:8px; margin-bottom:12px;">
+                <button type="button" class="modal-btn" id="sp-all" style="padding:9px; font-size:12.5px;">全員平分</button>
+                <button type="button" class="modal-btn" id="sp-self" style="padding:9px; font-size:12.5px;">個人自付</button>
+            </div>
+            <div class="form-group">
+                <label class="form-label">或自行勾選實際消費／被代墊的旅伴：</label>
+                <div class="chip-check-list">${checksHtml}</div>
+                <div style="font-size:11px; color:var(--text-muted); margin-top:8px; line-height:1.5;">
+                    💡 小技巧：只勾選<b>另一位旅伴</b>代表「幫他 100% 代墊」；勾選 2 位以上則由這幾位平均分攤！
+                </div>
+            </div>
+            <div class="modal-btn-row">
+                <button class="modal-btn" id="m-cancel">取消</button>
+                <button class="modal-btn primary" id="sp-apply">套用分攤</button>
+            </div>`,
+            true
+        );
+        $('m-close').onclick = closeModal;
+        $('m-cancel').onclick = closeModal;
+        $('sp-all').onclick = () => {
+            row.split = '平分';
+            row.splitMembers = [];
+            renderBudgetTab();
+            markDirty();
+            closeModal();
+        };
+        $('sp-self').onclick = () => {
+            row.split = '個人';
+            row.splitMembers = [];
+            renderBudgetTab();
+            markDirty();
+            closeModal();
+        };
+        $('sp-apply').onclick = () => {
+            const chosen = Array.from(document.querySelectorAll('.split-member-cb:checked')).map((c) => c.value);
+            if (!chosen.length) {
+                showToast('請至少勾選一位分攤人', true);
+                return;
+            }
+            if (chosen.length === payers.length) {
+                row.split = '平分';
+                row.splitMembers = [];
+            } else if (chosen.length === 1 && chosen[0] === row.payer) {
+                row.split = '個人';
+                row.splitMembers = [];
+            } else {
+                row.split = '指定';
+                row.splitMembers = chosen;
+            }
+            renderBudgetTab();
+            markDirty();
+            closeModal();
+        };
+    }
+
     // =====================================================================
-    // 🧭 Google 地圖導航網址建構
+    // 🔍 全域快速搜尋彈窗（跨 6 大分頁一鍵跳轉）
     // =====================================================================
+    function openSearchModal() {
+        if (!currentTrip) return;
+        openModal(
+            `
+            <div class="modal-title">
+                <span>🔍 搜尋行程與清單</span>
+                <span class="material-icons-round" style="cursor:pointer;" id="m-close">close</span>
+            </div>
+            <input id="global-search-input" class="form-input" placeholder="輸入地點、店名、飯店、採買或待辦關鍵字..." autocomplete="off">
+            <div id="global-search-results" style="margin-top:12px; max-height:52vh; overflow-y:auto;"></div>`,
+            true
+        );
+        $('m-close').onclick = closeModal;
+        const inp = $('global-search-input');
+        const out = $('global-search-results');
+
+        const runSearch = () => {
+            const q = inp.value.trim().toLowerCase();
+            if (!q) {
+                out.innerHTML = `<div style="text-align:center; padding:18px; font-size:12px; color:var(--text-muted); font-weight:700;">輸入關鍵字即時搜尋行程、交通、住宿、購物、記帳與待辦</div>`;
+                return;
+            }
+            const hits = [];
+            (currentTrip.days || []).forEach((d, dIdx) => {
+                (d.items || []).forEach((it) => {
+                    if ((it.title + ' ' + it.note).toLowerCase().includes(q)) {
+                        hits.push({ badge: `行程 Day ${dIdx + 1}`, title: it.title || '未命名', sub: it.note, tab: 'tab-itinerary', dayIdx: dIdx });
+                    }
+                    (it.subs || []).forEach((sub) => {
+                        if ((sub.title + ' ' + sub.note).toLowerCase().includes(q)) {
+                            hits.push({ badge: `子地點 Day ${dIdx + 1}`, title: sub.title || '未命名', sub: `${it.title} · ${sub.note}`, tab: 'tab-itinerary', dayIdx: dIdx });
+                        }
+                    });
+                });
+            });
+            (currentTrip.transport || []).forEach((t) => {
+                if ((t.title + ' ' + t.note).toLowerCase().includes(q)) {
+                    hits.push({ badge: '交通', title: t.title, sub: t.note, tab: 'tab-transport' });
+                }
+            });
+            (currentTrip.hotels || []).forEach((h) => {
+                if ((h.header + ' ' + h.name + ' ' + h.note).toLowerCase().includes(q)) {
+                    hits.push({ badge: '住宿', title: h.name || h.header, sub: h.note, tab: 'tab-hotel' });
+                }
+            });
+            (currentTrip.shopping || []).forEach((s) => {
+                if ((s.title + ' ' + s.note).toLowerCase().includes(q)) {
+                    hits.push({ badge: '購物', title: s.title, sub: s.note, tab: 'tab-shopping' });
+                }
+            });
+            (currentTrip.budget?.items || []).forEach((b) => {
+                if ((b.name + ' ' + b.payer).toLowerCase().includes(q)) {
+                    hits.push({ badge: '記帳', title: b.name, sub: `${b.payer} · ${b.currency} ${b.amount}`, tab: 'tab-budget' });
+                }
+            });
+            (currentTrip.todo?.bookings || []).forEach((bk) => {
+                if ((bk.title + ' ' + bk.note).toLowerCase().includes(q)) {
+                    hits.push({ badge: '預訂待辦', title: bk.title, sub: bk.note, tab: 'tab-todo' });
+                }
+            });
+            (currentTrip.todo?.people || []).forEach((p) => {
+                (p.categories || []).forEach((c) => {
+                    (c.items || []).forEach((ti) => {
+                        if (ti.title.toLowerCase().includes(q)) {
+                            hits.push({ badge: `準備 (${p.name})`, title: ti.title, sub: `${c.name} · ${ti.luggage}`, tab: 'tab-todo', person: p.name });
+                        }
+                    });
+                });
+            });
+
+            if (!hits.length) {
+                out.innerHTML = `<div style="text-align:center; padding:18px; font-size:12.5px; color:var(--text-muted); font-weight:700;">找不到符合「${S.escHtml(inp.value.trim())}」的內容</div>`;
+                return;
+            }
+            out.innerHTML = hits
+                .slice(0, 40)
+                .map(
+                    (h, idx) => `
+                    <div class="member-row search-hit-row" data-hit-idx="${idx}" style="cursor:pointer;">
+                        <div style="min-width:0; flex:1;">
+                            <div style="font-size:13px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${S.escHtml(h.title)}</div>
+                            ${h.sub ? `<div style="font-size:11px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${S.escHtml(h.sub)}</div>` : ''}
+                        </div>
+                        <span class="trip-badge" style="background:rgba(2,132,199,0.14); color:var(--accent-color); flex-shrink:0;">${S.escHtml(h.badge)}</span>
+                    </div>`
+                )
+                .join('');
+
+            out.querySelectorAll('.search-hit-row').forEach((row) => {
+                row.onclick = () => {
+                    const h = hits[parseInt(row.dataset.hitIdx, 10)];
+                    closeModal();
+                    if (h.dayIdx !== undefined) {
+                        activeDayIndex = h.dayIdx;
+                        renderItineraryTab();
+                    }
+                    if (h.person) {
+                        activeTodoPerson = h.person;
+                        renderTodoTab();
+                    }
+                    switchTabWithPrivacyCheck(h.tab);
+                };
+            });
+        };
+
+        inp.addEventListener('input', runSearch);
+        setTimeout(() => { inp.focus(); runSearch(); }, 40);
+    }
+
+    // =====================================================================
+    // 🧭 智慧 Google 地圖導航網址建構（優先使用附加的 Maps 連結＋自動清洗備註括號）
+    // =====================================================================
+    function findAttachedMapsLink(links) {
+        return (links || []).find((u) => /google\.[^/]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps/i.test(u)) || '';
+    }
+
+    function cleanPlaceNameForMaps(raw) {
+        return String(raw || '')
+            .replace(/^(?:早餐|午餐|晚餐|宵夜|下午茶|點心|逛街|購物|交通|入住|退房|飯店|景點|集合)[：:\s]+/i, '')
+            .replace(/[（(][^）)]*[）)]/g, '')
+            .replace(/[【\[][^】\]]*[】\]]/g, '')
+            .trim();
+    }
+
     function buildItemGoogleMapsUrl(dIdx, iIdx) {
         const day = currentTrip.days[dIdx];
         if (!day || !day.items[iIdx]) return '#';
         const cur = day.items[iIdx];
-        const title = (cur.title || '').trim();
+        const attachedMap = findAttachedMapsLink(cur.links);
+        if (attachedMap) return attachedMap;
+
+        const title = cleanPlaceNameForMaps(cur.title) || (cur.title || '').trim();
         if (!title) return '#';
 
         let origin = '';
         let dest = title;
         const match = title.match(/(.+?)\s*(?:到|->|to|至)\s*(.+)/i);
         if (match) {
-            origin = match[1].trim();
-            dest = match[2].trim();
+            origin = cleanPlaceNameForMaps(match[1]);
+            dest = cleanPlaceNameForMaps(match[2]);
         } else if (iIdx > 0) {
-            const prevTitle = (day.items[iIdx - 1].title || '').trim();
+            const prevTitle = cleanPlaceNameForMaps(day.items[iIdx - 1].title);
             const pm = prevTitle.match(/(.+?)\s*(?:到|->|to|至)\s*(.+)/i);
-            origin = pm ? pm[2].trim() : prevTitle;
+            origin = pm ? cleanPlaceNameForMaps(pm[2]) : prevTitle;
         }
 
         let mode = 'transit';
@@ -1856,11 +2146,20 @@
     // =====================================================================
     function openShareModal() {
         const days = currentTrip.days || [];
+        const ps = currentTrip.meta && currentTrip.meta.publicShare;
+        const activeShareUrl =
+            ps && ps.active && ps.token
+                ? `${window.location.origin + window.location.pathname}?view=${ps.token}&openExternalBrowser=1`
+                : '';
+        const selectedDaysSet = new Set(
+            ps && ps.active && Array.isArray(ps.days) ? ps.days : days.map((_, idx) => idx)
+        );
+
         const dayChecks = days
             .map(
                 (d, idx) => `
                 <label class="chip-check">
-                    <input type="checkbox" class="share-day-cb" value="${idx}" checked>
+                    <input type="checkbox" class="share-day-cb" value="${idx}" ${selectedDaysSet.has(idx) ? 'checked' : ''}>
                     <span>Day ${idx + 1}</span>
                 </label>`
             )
@@ -1888,13 +2187,16 @@
             </div>
 
             <div style="background:rgba(2,132,199,0.08); border-radius:16px; padding:12px; margin-bottom:14px;">
-                <div style="font-size:13.5px; font-weight:800; margin-bottom:4px;">👁️ 公開唯讀分享連結（免登入可看）</div>
+                <div style="font-size:13.5px; font-weight:800; margin-bottom:4px;">👁️ 公開唯讀分享連結（免登入・自動同步更新）</div>
                 <div style="font-size:11px; color:var(--text-muted); font-weight:700; margin-bottom:8px;">
-                    僅分享勾選天數的行程內容，不會外洩你的記帳、待辦與住宿資料。
+                    固定同一組網址！之後編輯存檔會自動同步最新內容（僅公開勾選的天數，不外洩記帳、待辦與住宿）。
                 </div>
                 <div class="chip-check-list" style="margin-bottom:10px;">${dayChecks}</div>
-                <button class="modal-btn primary" id="btn-gen-readonly" style="width:100%; padding:10px;">產生唯讀分享網址</button>
-                <div id="readonly-url-out" class="hidden"></div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="modal-btn primary" id="btn-gen-readonly" style="flex:1; padding:10px;">${activeShareUrl ? '更新公開天數與網址' : '開啟並產生唯讀分享網址'}</button>
+                    ${activeShareUrl ? `<button class="modal-btn" id="btn-revoke-readonly" style="flex:0 0 auto; padding:10px 12px; color:var(--danger-color);">關閉分享</button>` : ''}
+                </div>
+                <div id="readonly-url-out" class="${activeShareUrl ? '' : 'hidden'}"></div>
             </div>
 
             <div style="background:rgba(128,128,128,0.08); border-radius:16px; padding:12px;">
@@ -1930,6 +2232,10 @@
             box.querySelector('button').onclick = () => copyText(url);
         };
 
+        if (activeShareUrl) {
+            renderCopyBox('readonly-url-out', activeShareUrl);
+        }
+
         $('btn-gen-readonly').onclick = async () => {
             const selected = Array.from(document.querySelectorAll('.share-day-cb:checked')).map((c) => parseInt(c.value, 10));
             if (!selected.length) {
@@ -1938,17 +2244,31 @@
             }
             try {
                 $('btn-gen-readonly').disabled = true;
-                $('btn-gen-readonly').textContent = '產生中...';
-                const url = await B.createPublicShare(currentTripId, currentTrip, selected, currentUser);
+                $('btn-gen-readonly').textContent = '同步中...';
+                const url = await B.createPublicShare(currentTripId, currentTrip, selected, currentUser, false);
                 renderCopyBox('readonly-url-out', url);
                 copyText(url);
             } catch (err) {
                 showToast(err.message || '產生失敗', true);
             } finally {
                 $('btn-gen-readonly').disabled = false;
-                $('btn-gen-readonly').textContent = '產生唯讀分享網址';
+                $('btn-gen-readonly').textContent = '更新公開天數與網址';
             }
         };
+
+        const revPub = $('btn-revoke-readonly');
+        if (revPub) {
+            revPub.onclick = async () => {
+                if (!confirm('確定要關閉公開唯讀分享嗎？原本發出的網址將立刻失效。')) return;
+                try {
+                    await B.revokePublicShare(currentTripId, currentTrip);
+                    showToast('🚫 已關閉公開唯讀分享');
+                    closeModal();
+                } catch (err) {
+                    showToast(err.message || '關閉失敗', true);
+                }
+            };
+        }
 
         const invBtn = $('btn-gen-invite');
         if (invBtn) {
@@ -1993,9 +2313,11 @@
 
     function copyText(text) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => showToast('✅ 網址已複製到剪貼簿！')).catch(() => prompt('請手動複製網址：', text));
+            navigator.clipboard.writeText(text).then(() => showToast('✅ 網址已複製到剪貼簿！')).catch(() => {
+                openPromptModal({ title: '手動複製網址', label: '請長按全選複製下方網址', defaultValue: text, confirmText: '完成' });
+            });
         } else {
-            prompt('請手動複製網址：', text);
+            openPromptModal({ title: '手動複製網址', label: '請長按全選複製下方網址', defaultValue: text, confirmText: '完成' });
         }
     }
 
@@ -2565,6 +2887,8 @@
             adjustStickyDayTabs();
         };
         $('btn-open-share').onclick = openShareModal;
+        const searchBtn = $('btn-open-search');
+        if (searchBtn) searchBtn.onclick = openSearchModal;
         $('btn-open-settings').onclick = openTripSettingsModal;
         $('btn-trip-dark').onclick = toggleDarkMode;
         $('btn-export-pdf').onclick = openPdfExportModal;
@@ -2582,16 +2906,27 @@
             showToast('📥 已下載 JSON 備份檔');
         };
 
-        // 切換外幣
+        // 切換外幣（質感彈窗取代原生 prompt）
         $('exchange-rate-display').onclick = () => {
             if (!isEditMode || isPublicView) return;
-            const curr = prompt('請輸入 3 碼外幣代碼（例如 JPY、KRW、USD、EUR、THB）：', currentTrip.meta.currency || 'JPY');
-            if (curr && curr.trim().length === 3) {
-                currentTrip.meta.currency = curr.trim().toUpperCase();
-                updateExchangeRateDisplay();
-                renderBudgetTab();
-                markDirty();
-            }
+            openPromptModal({
+                title: '💱 切換主要外幣',
+                label: '請輸入 3 碼國際幣別代碼',
+                placeholder: '例如 JPY、KRW、USD、EUR、THB',
+                defaultValue: currentTrip.meta.currency || 'JPY',
+                confirmText: '套用幣別',
+                onConfirm: (curr) => {
+                    if (curr && curr.trim().length === 3) {
+                        currentTrip.meta.currency = curr.trim().toUpperCase();
+                        updateExchangeRateDisplay();
+                        renderBudgetTab();
+                        markDirty();
+                        showToast(`已切換主要外幣為 ${currentTrip.meta.currency}`);
+                    } else if (curr) {
+                        showToast('請輸入 3 碼外幣代碼（如 JPY）', true);
+                    }
+                }
+            });
         };
 
         // Hero 標題與副標題編輯
@@ -2642,15 +2977,22 @@
         };
         $('btn-add-payer').onclick = () => {
             if (!isEditMode) return;
-            const name = prompt('請輸入付款人名稱：');
-            if (name && name.trim()) {
-                const n = name.trim();
-                if (!currentTrip.budget.payers.includes(n)) {
-                    currentTrip.budget.payers.push(n);
-                    renderBudgetTab();
-                    markDirty();
-                } else showToast('此付款人已存在', true);
-            }
+            openPromptModal({
+                title: '👤 新增付款人',
+                label: '輸入旅伴暱稱或姓名',
+                placeholder: '例如：小明',
+                confirmText: '新增',
+                onConfirm: (name) => {
+                    if (name && name.trim()) {
+                        const n = name.trim();
+                        if (!currentTrip.budget.payers.includes(n)) {
+                            currentTrip.budget.payers.push(n);
+                            renderBudgetTab();
+                            markDirty();
+                        } else showToast('此付款人已存在', true);
+                    }
+                }
+            });
         };
         $('btn-add-budget').onclick = () => {
             if (!isEditMode) return;
@@ -2691,25 +3033,33 @@
         };
         $('btn-add-todo-person').onclick = () => {
             if (!isEditMode) return;
-            const name = prompt('請輸入新人員名稱（將拷貝目前清單作為範本）：');
-            if (!name || !name.trim()) return;
-            const n = name.trim();
-            if (currentTrip.todo.people.some((p) => p.name === n)) {
-                showToast('此人員名稱已存在', true);
-                return;
-            }
-            const source = currentTrip.todo.people.find((p) => p.name === activeTodoPerson) || currentTrip.todo.people[0];
-            const copy = JSON.parse(JSON.stringify(source));
-            copy.name = n;
-            copy.categories.forEach((c) => {
-                c.id = S.genId('cat');
-                c.items.forEach((it) => { it.id = S.genId('td'); it.completed = false; });
+            openPromptModal({
+                title: '🧳 拷貝建立新人員準備清單',
+                label: '請輸入新人員名稱',
+                placeholder: '例如：小美',
+                hint: '會自動複製目前顯示的清單分類作為範本，並重置勾選狀態。',
+                confirmText: '建立清單',
+                onConfirm: (name) => {
+                    if (!name || !name.trim()) return;
+                    const n = name.trim();
+                    if (currentTrip.todo.people.some((p) => p.name === n)) {
+                        showToast('此人員名稱已存在', true);
+                        return;
+                    }
+                    const source = currentTrip.todo.people.find((p) => p.name === activeTodoPerson) || currentTrip.todo.people[0];
+                    const copy = JSON.parse(JSON.stringify(source));
+                    copy.name = n;
+                    copy.categories.forEach((c) => {
+                        c.id = S.genId('cat');
+                        c.items.forEach((it) => { it.id = S.genId('td'); it.completed = false; });
+                    });
+                    currentTrip.todo.people.push(copy);
+                    activeTodoPerson = n;
+                    renderTodoTab();
+                    initSortables();
+                    markDirty();
+                }
             });
-            currentTrip.todo.people.push(copy);
-            activeTodoPerson = n;
-            renderTodoTab();
-            initSortables();
-            markDirty();
         };
         $('btn-del-todo-person').onclick = () => {
             if (!isEditMode) return;
@@ -2767,13 +3117,27 @@
         if (action === 'nav-sub') {
             e.stopPropagation();
             const ref = resolveEntityByPath(path);
-            if (ref && ref.obj.title) openExternalUrl(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ref.obj.title)}`);
+            if (ref) {
+                const mapLink = findAttachedMapsLink(ref.obj.links);
+                if (mapLink) openExternalUrl(mapLink);
+                else if (ref.obj.title) {
+                    const q = cleanPlaceNameForMaps(ref.obj.title) || ref.obj.title;
+                    openExternalUrl(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`);
+                }
+            }
             return;
         }
         if (action === 'nav-hotel') {
             e.stopPropagation();
             const ref = resolveEntityByPath(path);
-            if (ref && ref.obj.name) openExternalUrl(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ref.obj.name)}`);
+            if (ref) {
+                const mapLink = findAttachedMapsLink(ref.obj.links);
+                if (mapLink) openExternalUrl(mapLink);
+                else if (ref.obj.name) {
+                    const q = cleanPlaceNameForMaps(ref.obj.name) || ref.obj.name;
+                    openExternalUrl(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`);
+                }
+            }
             return;
         }
         if (action === 'toggle-subs') {
@@ -2905,16 +3269,27 @@
                 hydrateVisibleThumbnails();
                 markDirty();
             }
+        } else if (action === 'edit-split') {
+            openBudgetSplitModal(parseInt(target.dataset.idx, 10));
         } else if (action === 'add-link') {
             const ref = resolveEntityByPath(path);
-            const url = prompt('請輸入要綁定的網址（需包含 http:// 或 https://）：', 'https://');
-            if (url && S.isSafeUrl(url)) {
-                ref.obj.links.push(url.trim());
-                renderFullTrip();
-                markDirty();
-            } else if (url) {
-                showToast('請輸入有效的 http/https 網址', true);
-            }
+            openPromptModal({
+                title: '🔗 新增參考連結',
+                label: '請貼上網址（支援 Google 地圖、訂房網、食記）',
+                placeholder: 'https://...',
+                defaultValue: 'https://',
+                hint: '💡 若貼上 Google Maps 網址，點擊「導航」時會優先直接打開這個精準地點！',
+                confirmText: '加入連結',
+                onConfirm: (url) => {
+                    if (url && S.isSafeUrl(url)) {
+                        ref.obj.links.push(url.trim());
+                        renderFullTrip();
+                        markDirty();
+                    } else if (url && url.trim() !== 'https://') {
+                        showToast('請輸入有效的 http/https 網址', true);
+                    }
+                }
+            });
         } else if (action === 'del-link') {
             const ref = resolveEntityByPath(path);
             const li = parseInt(target.dataset.linkIdx, 10);
@@ -3054,6 +3429,7 @@
             }
             markDirty();
         }
+        setTimeout(applyPendingRemoteIfAny, 150);
     }
 
     function handleTripChange(e) {
@@ -3104,6 +3480,7 @@
             ref.obj.luggage = el.value;
             markDirty();
         }
+        setTimeout(applyPendingRemoteIfAny, 150);
     }
 
     // =====================================================================
@@ -3155,6 +3532,34 @@
     }
     window.addEventListener('resize', adjustStickyDayTabs);
     window.addEventListener('scroll', adjustStickyDayTabs, { passive: true });
+
+    // 🛡️ 未存檔離開保護 (beforeunload / pagehide) ＋ 輸入中狀態追蹤
+    document.addEventListener('input', (e) => {
+        if (isEditMode && e.target && (e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+            hasPendingLocalSave = true;
+        }
+    });
+
+    window.addEventListener('beforeunload', (e) => {
+        if (isEditMode && hasPendingLocalSave && currentTrip && !isPublicView) {
+            // 若游標還在 contenteditable 內，強制先 blur 寫入 currentTrip 再送出存檔
+            if (document.activeElement && document.activeElement.isContentEditable) {
+                try { document.activeElement.blur(); } catch (err) {}
+            }
+            persistNow(false);
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
+
+    window.addEventListener('pagehide', () => {
+        if (isEditMode && hasPendingLocalSave && currentTrip && !isPublicView) {
+            if (document.activeElement && document.activeElement.isContentEditable) {
+                try { document.activeElement.blur(); } catch (err) {}
+            }
+            persistNow(false);
+        }
+    });
 
     window.addEventListener('DOMContentLoaded', () => {
         boot();
