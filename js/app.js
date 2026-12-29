@@ -27,8 +27,53 @@
     let redoStack = [];
     let sortableInstances = [];
     let allRatesToTWD = { TWD: 1, JPY: 0.21, KRW: 0.024, USD: 32.5, EUR: 35.0, THB: 0.92, HKD: 4.15, SGD: 24.0 };
-    let pendingUploadTarget = null; // { listRef, onDone }
+    let pendingUploadTarget = null;
     let privacyUnlockedForTrip = new Set();
+    let isTripOfflineView = false;
+    let idleDisconnectTimer = null;
+
+    function isInAppBrowser() {
+        const ua = navigator.userAgent || '';
+        return /Line\/|Instagram|FBAN|FBAV|FB_IAB|Barcelona|MicroMessenger/i.test(ua);
+    }
+
+    function setupConnectionLifecycle() {
+        const syncOfflineUI = () => {
+            const off = B.isOffline();
+            const lb = $('lobby-offline-banner');
+            const tb = $('trip-offline-banner');
+            if (lb) lb.classList.toggle('hidden', !off);
+            if (tb) tb.classList.toggle('hidden', !(off || isTripOfflineView));
+            if (off && isEditMode) {
+                disableEditUI();
+                setSyncStatus('cloud_off', '已離線（唯讀）', true);
+                showToast('📴 網路中斷，已切換為離線唯讀保護', true);
+            }
+        };
+        window.addEventListener('offline', syncOfflineUI);
+        window.addEventListener('online', () => {
+            isTripOfflineView = false;
+            B.setConnectionActive(true);
+            syncOfflineUI();
+            showToast('🌐 網路已恢復連線');
+        });
+        syncOfflineUI();
+
+        // 省 Firebase Spark 100 同時連線額度：非編輯且退居背景超過 2 分鐘自動釋放長連線
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                clearTimeout(idleDisconnectTimer);
+                idleDisconnectTimer = setTimeout(() => {
+                    if (document.hidden && !isEditMode) {
+                        B.setConnectionActive(false);
+                    }
+                }, 120000);
+            } else {
+                clearTimeout(idleDisconnectTimer);
+                if (!B.isOffline()) B.setConnectionActive(true);
+            }
+        });
+    }
 
     // =====================================================================
     // 🛠️ 共用 UI 工具
@@ -160,6 +205,7 @@
     async function boot() {
         initDarkMode();
         bindGlobalButtons();
+        setupConnectionLifecycle();
         fetchExchangeRates();
         setSplash(35, '檢查網址與登入狀態...');
 
@@ -224,12 +270,15 @@
 
     function renderAuthView() {
         const configured = B.isFirebaseConfigured();
+        const inApp = isInAppBrowser();
         const note = $('auth-setup-note');
+        const inAppWarn = $('inapp-browser-warning');
         const gBtn = $('btn-google-login');
         if (note) note.classList.toggle('hidden', configured);
+        if (inAppWarn) inAppWarn.classList.toggle('hidden', !inApp);
         if (gBtn) {
             gBtn.disabled = false;
-            gBtn.style.opacity = configured ? '1' : '0.7';
+            gBtn.style.opacity = configured && !inApp ? '1' : '0.7';
         }
     }
 
@@ -283,6 +332,8 @@
         $('lobby-user-name').textContent = currentUser.displayName || '旅人';
         $('lobby-user-email').textContent = currentUser.email || '';
         $('lobby-demo-banner').classList.toggle('hidden', B.getMode() !== 'demo');
+        const lbOff = $('lobby-offline-banner');
+        if (lbOff) lbOff.classList.toggle('hidden', !B.isOffline());
 
         showSection('lobby');
         await refreshLobbyList();
@@ -293,7 +344,7 @@
         listEl.innerHTML = `<div class="empty-state"><p>讀取行程列表中...</p></div>`;
         try {
             const trips = await B.listUserTrips(currentUser.uid);
-            $('lobby-trip-count').textContent = `${trips.length} 個行程`;
+            $('lobby-trip-count').textContent = `${trips.length} / ${B.MAX_TRIPS} 個行程`;
 
             if (trips.length === 0) {
                 listEl.innerHTML = `
@@ -474,6 +525,48 @@
         };
     }
 
+    function openDeleteAccountModal() {
+        openModal(
+            `
+            <div class="modal-title">
+                <span style="color:var(--danger-color);">🗑️ 刪除帳號與所有資料</span>
+                <span class="material-icons-round" style="cursor:pointer;" id="m-close">close</span>
+            </div>
+            <div style="font-size:13px; line-height:1.6; color:var(--text-main); margin-bottom:12px;">
+                這將會<b>永久刪除</b>您在此 APP 中擁有的所有行程、分享連結、協作邀請與帳號資料，且無法復原。<br>
+                <span style="font-size:11.5px; color:var(--text-muted);">（您存於 Google Drive 的 <code>TripNote Photos</code> 資料夾照片可另行於 Google 雲端硬碟自行決定是否保留或刪除。）</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label">請輸入 <b>DELETE</b> 確認永久刪除</label>
+                <input id="del-acc-confirm" class="form-input" placeholder="DELETE" autocomplete="off">
+            </div>
+            <div class="modal-btn-row">
+                <button class="modal-btn" id="m-cancel">取消</button>
+                <button class="modal-btn danger" id="m-del-go">確認永久刪除</button>
+            </div>`,
+            true
+        );
+        $('m-close').onclick = closeModal;
+        $('m-cancel').onclick = closeModal;
+        $('m-del-go').onclick = async () => {
+            if ($('del-acc-confirm').value.trim().toUpperCase() !== 'DELETE') {
+                showToast('請正確輸入 DELETE 以確認', true);
+                return;
+            }
+            try {
+                $('m-del-go').disabled = true;
+                $('m-del-go').textContent = '刪除中...';
+                await B.deleteAccountAndAllData(currentUser);
+                closeModal();
+                showToast('已徹底刪除帳號與所有雲端資料');
+            } catch (err) {
+                $('m-del-go').disabled = false;
+                $('m-del-go').textContent = '確認永久刪除';
+                showToast('刪除失敗：' + (err.message || err.code), true);
+            }
+        };
+    }
+
     async function handleCreateSampleTrip() {
         try {
             const sample = S.createSampleDemoTrip(currentUser);
@@ -521,8 +614,21 @@
         showSection('trip');
 
         let firstLoad = true;
+        isTripOfflineView = B.isOffline();
+        const tbOff = $('trip-offline-banner');
+        if (tbOff) tbOff.classList.toggle('hidden', !isTripOfflineView);
+
         unsubscribeTrip = B.subscribeTrip(tripId, {
+            onOfflineFallback: () => {
+                isTripOfflineView = true;
+                if (tbOff) tbOff.classList.remove('hidden');
+                setSyncStatus('cloud_off', '離線快取');
+            },
             onData: (tripData) => {
+                if (!B.isOffline()) {
+                    isTripOfflineView = false;
+                    if (tbOff) tbOff.classList.add('hidden');
+                }
                 const sig = JSON.stringify(tripData);
                 if (sig === lastSavedSignature && !firstLoad) return;
                 lastSavedSignature = sig;
@@ -545,7 +651,10 @@
                 if (activeDayIndex >= currentTrip.days.length) activeDayIndex = 0;
 
                 renderFullTrip();
-                setSyncStatus('cloud_done', B.getMode() === 'firebase' ? '雲端已同步' : '本機已儲存');
+                setSyncStatus(
+                    isTripOfflineView ? 'cloud_off' : 'cloud_done',
+                    isTripOfflineView ? '離線快取' : B.getMode() === 'firebase' ? '雲端已同步' : '本機已儲存'
+                );
                 if (!firstLoad) showToast('🔄 行程已自動同步最新變更');
                 firstLoad = false;
             },
@@ -620,6 +729,10 @@
 
     async function toggleEditMode() {
         if (isPublicView || !currentTrip) return;
+        if (B.isOffline() || isTripOfflineView) {
+            showToast('📴 目前處於離線模式，請恢復網路連線後再解鎖編輯', true);
+            return;
+        }
 
         if (!isEditMode) {
             setSyncStatus('sync', '申請編輯權限...');
@@ -702,21 +815,35 @@
         }
     }
 
-    // 唯讀模式下打勾也能無感儲存（不需解鎖）
-    function scheduleCheckboxSilentSave() {
+    // 🎯 將 UI path 轉成 Firebase 單格相對路徑（專供唯讀打勾原子更新，絕不覆蓋他人的編輯！）
+    function pathToCompletedField(path) {
+        const p = path.split(':');
+        if (p[0] === 'day' && p.length === 4) return `days/${p[1]}/items/${p[3]}/completed`;
+        if (p[0] === 'day' && p.length === 6 && p[4] === 'sub') return `days/${p[1]}/items/${p[3]}/subs/${p[5]}/completed`;
+        if (p[0] === 'transport') return `transport/${p[1]}/completed`;
+        if (p[0] === 'shopping') return `shopping/${p[1]}/completed`;
+        if (p[0] === 'booking') return `todo/bookings/${p[1]}/completed`;
+        if (p[0] === 'todoPerson' && p.length === 6) return `todo/people/${p[1]}/categories/${p[3]}/items/${p[5]}/completed`;
+        return null;
+    }
+
+    // 唯讀模式下打勾改為「單格原子更新」，絕不覆蓋其他旅伴正在編輯的內容
+    function syncAtomicCheckbox(path, checkedVal) {
         if (isPublicView || !currentTrip || !currentTripId) return;
         if (isEditMode) {
             markDirty();
             return;
         }
-        clearTimeout(checkboxSaveTimer);
-        checkboxSaveTimer = setTimeout(async () => {
-            try {
-                lastSavedSignature = JSON.stringify(currentTrip);
-                await B.saveTripData(currentTripId, currentTrip, currentUser);
-                setSyncStatus('cloud_done', '核取狀態已同步');
-            } catch (e) {}
-        }, 1200);
+        if (B.isOffline() || isTripOfflineView) {
+            showToast('📴 離線中，核取狀態僅暫存於目前畫面');
+            return;
+        }
+        const relField = pathToCompletedField(path);
+        if (!relField) return;
+        lastSavedSignature = JSON.stringify(currentTrip);
+        B.updateTripField(currentTripId, relField, checkedVal, currentTrip)
+            .then(() => setSyncStatus('cloud_done', '核取狀態已同步'))
+            .catch(() => setSyncStatus('cloud_off', '核取同步失敗', true));
     }
 
     function undoAction() {
@@ -767,7 +894,9 @@
         if (!currentTrip) return;
         const count = S.collectAllImageIds(currentTrip).length;
         const el = $('photo-quota-text');
-        if (el) el.textContent = `${count}/${B.MAX_IMAGES}`;
+        if (el) {
+            el.textContent = B.getMode() === 'firebase' ? `Drive (${count}張)` : `本機 (${count}張)`;
+        }
     }
 
     function renderHero() {
@@ -1369,8 +1498,18 @@
         document.querySelectorAll('img.lazy-trip-img[data-img-id]').forEach(async (img) => {
             const imgId = img.dataset.imgId;
             if (!imgId || img.dataset.loaded === imgId) return;
-            const dataUrl = await B.getTripImage(currentTripId, imgId, publicImagesMap);
+            const dataUrl = await B.getTripImage(currentTripId, imgId);
             if (dataUrl) {
+                img.onerror = function () {
+                    if (img.dataset.retried === '2') return;
+                    if (!img.dataset.retried && imgId.startsWith('drv:')) {
+                        img.dataset.retried = '1';
+                        setTimeout(() => { img.src = `${dataUrl}?retry=${Date.now()}`; }, 1200);
+                    } else if (imgId.startsWith('drv:')) {
+                        img.dataset.retried = '2';
+                        img.src = `https://wsrv.nl/?url=drive.google.com/uc?id=${encodeURIComponent(imgId.slice(4))}`;
+                    }
+                };
                 img.src = dataUrl;
                 img.dataset.loaded = imgId;
             }
@@ -1383,7 +1522,7 @@
 
         const tempContainer = document.createElement('div');
         for (const id of ref.obj.imageIds) {
-            const url = await B.getTripImage(currentTripId, id, publicImagesMap);
+            const url = await B.getTripImage(currentTripId, id);
             if (url) {
                 const img = document.createElement('img');
                 img.src = url;
@@ -1448,16 +1587,14 @@
         const { ref } = pendingUploadTarget;
         pendingUploadTarget = null;
 
-        let totalCount = S.collectAllImageIds(currentTrip).length;
-        setSyncStatus('sync', '壓縮上傳照片中...');
+        setSyncStatus('sync', B.getMode() === 'firebase' ? '上傳至 Google Drive...' : '壓縮儲存照片中...');
         let uploaded = 0;
 
         for (const file of files) {
             try {
-                const { imgId } = await B.uploadTripImage(currentTripId, file, totalCount, currentUser);
+                const { imgId } = await B.uploadTripImage(currentTripId, file);
                 if (!Array.isArray(ref.obj.imageIds)) ref.obj.imageIds = [];
                 ref.obj.imageIds.push(imgId);
-                totalCount++;
                 uploaded++;
             } catch (err) {
                 showToast(err.message || '圖片上傳失敗', true);
@@ -1467,7 +1604,7 @@
         if (uploaded > 0) {
             renderFullTrip();
             markDirty();
-            showToast(`✅ 已上傳 ${uploaded} 張照片（${totalCount}/${B.MAX_IMAGES}）`);
+            showToast(B.getMode() === 'firebase' ? `✅ 已存入你的 Google 雲端硬碟（${uploaded} 張）` : `✅ 已儲存 ${uploaded} 張照片`);
         } else {
             setSyncStatus('cloud_done', '已就緒');
         }
@@ -1704,9 +1841,13 @@
                 </div>
                 ${
                     currentTripRole === 'owner'
-                        ? `<button class="modal-btn" id="btn-gen-invite" style="width:100%; padding:10px; background:var(--primary-color); color:#fff;">產生旅伴協作邀請網址</button>
+                        ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+                               <button class="modal-btn" id="btn-gen-invite" style="flex:1; padding:10px; background:var(--primary-color); color:#fff;">產生 7 天協作邀請網址</button>
+                               <button class="modal-btn" id="btn-revoke-invites" style="flex:0 0 auto; padding:10px 12px; color:var(--danger-color);" title="讓先前發出的所有邀請連結立即失效">作廢舊連結</button>
+                           </div>
+                           <div style="font-size:10.5px; color:var(--text-muted); margin-top:6px; font-weight:700;">🔒 邀請連結預設 ${B.INVITE_DAYS} 天自動過期，且已附 LINE 自動外開瀏覽器參數。</div>
                            <div id="invite-url-out" class="hidden"></div>`
-                        : `<div style="font-size:11px; color:var(--text-muted); font-weight:700;">※ 僅行程擁有者可產生新的協作邀請連結。</div>`
+                        : `<div style="font-size:11px; color:var(--text-muted); font-weight:700;">※ 僅行程擁有者可產生或作廢協作邀請連結。</div>`
                 }
                 <div style="font-size:12px; font-weight:800; margin:12px 0 6px;">目前協作成員（${Object.keys(currentMembers).length || 1}）</div>
                 <div id="share-members-list">${memberRows || '<div style="font-size:12px;color:var(--text-muted);">僅自己（本機體驗模式）</div>'}</div>
@@ -1752,14 +1893,27 @@
                 try {
                     invBtn.disabled = true;
                     invBtn.textContent = '產生中...';
-                    const url = await B.createInviteLink(currentTripId, currentTrip.meta, currentUser);
-                    renderCopyBox('invite-url-out', url);
-                    copyText(url);
+                    const res = await B.createInviteLink(currentTripId, currentTrip.meta, currentUser);
+                    renderCopyBox('invite-url-out', res.url);
+                    copyText(res.url);
                 } catch (err) {
                     showToast(err.message || '產生邀請失敗', true);
                 } finally {
                     invBtn.disabled = false;
-                    invBtn.textContent = '產生旅伴協作邀請網址';
+                    invBtn.textContent = '產生 7 天協作邀請網址';
+                }
+            };
+        }
+
+        const revBtn = $('btn-revoke-invites');
+        if (revBtn) {
+            revBtn.onclick = async () => {
+                if (!confirm('確定要作廢所有先前產生的邀請連結嗎？\n（已加入的旅伴不受影響，但舊邀請網址將無法再加入）')) return;
+                try {
+                    const cnt = await B.revokeAllInvites(currentTripId);
+                    showToast(cnt > 0 ? `🚫 已作廢 ${cnt} 個舊邀請連結` : '目前沒有作用中的舊邀請連結');
+                } catch (err) {
+                    showToast(err.message || '作廢失敗', true);
                 }
             };
         }
@@ -2255,7 +2409,15 @@
     // =====================================================================
     function bindGlobalButtons() {
         // 登入頁按鈕
+        const copyUrlBtn = $('btn-copy-current-url');
+        if (copyUrlBtn) {
+            copyUrlBtn.onclick = () => copyText(window.location.href);
+        }
         $('btn-google-login').onclick = async () => {
+            if (isInAppBrowser()) {
+                showToast('請點右上角改用 Safari / Chrome 開啟後再登入 Google', true);
+                return;
+            }
             if (!B.isFirebaseConfigured()) {
                 showToast('請先依 SETUP_GUIDE.md 設定免費 Firebase，或先點下方「本機體驗」', true);
                 return;
@@ -2286,6 +2448,7 @@
         };
         $('btn-create-trip').onclick = openCreateTripModal;
         $('btn-create-sample').onclick = handleCreateSampleTrip;
+        $('btn-delete-account').onclick = openDeleteAccountModal;
 
         // 匯入備份檔（支援新版 JSON 與舊版 2026-japan-app 備份檔！）
         $('hidden-backup-input').onchange = (e) => {
@@ -2562,7 +2725,7 @@
                 ref.obj.completed = !ref.obj.completed;
                 const row = target.closest('.sub-item, .timeline-item');
                 if (row) row.classList.toggle('completed', ref.obj.completed);
-                scheduleCheckboxSilentSave();
+                syncAtomicCheckbox(path, ref.obj.completed);
             }
             return;
         }
