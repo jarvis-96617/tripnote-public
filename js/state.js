@@ -332,6 +332,7 @@ window.TripState = (function () {
             name: '輸入項目',
             payer: '本人',
             split: '平分',
+            splitMembers: [],
             currency: 'JPY',
             amount: 0,
             imageIds: [],
@@ -660,7 +661,8 @@ window.TripState = (function () {
             ts: Number(b.ts) || Date.now(),
             name: String(b.name || ''),
             payer: String(b.payer || payers[0] || '本人'),
-            split: b.split === '個人' ? '個人' : '平分',
+            split: b.split === '個人' ? '個人' : b.split === '指定' ? '指定' : '平分',
+            splitMembers: toArray(b.splitMembers).map(String).filter(Boolean),
             currency: String(b.currency || meta.currency || 'JPY'),
             amount: Number(b.amount) || 0,
             imageIds: toArray(b.imageIds).map(String),
@@ -712,51 +714,78 @@ window.TripState = (function () {
     }
 
     // =====================================================================
-    // 💰 分帳計算引擎
+    // 💰 進階多人分帳計算引擎（支援：全員平分 / 個人 / 指定部分人平分 / 代墊）
     // =====================================================================
     function calculateBudgetSummary(budget, allRatesToTWD) {
         const payers = budget.payers || [];
         const items = budget.items || [];
         let totalTWD = 0;
         let sharedTotalTWD = 0;
-        const balancesShared = {};
+        const netBalance = {}; // >0 表示別人欠他；<0 表示他欠別人
         const stats = {};
 
         payers.forEach((p) => {
-            balancesShared[p] = 0;
-            stats[p] = { paid: 0, sharedPaid: 0, personal: 0 };
+            netBalance[p] = 0;
+            stats[p] = { paid: 0, share: 0, personal: 0 };
         });
 
         items.forEach((row) => {
             const curr = row.currency || 'TWD';
             const rate = curr === 'TWD' ? 1 : (allRatesToTWD[curr] || 1);
             const twd = (Number(row.amount) || 0) * rate;
+            if (!twd) return;
             totalTWD += twd;
 
             if (stats[row.payer]) {
                 stats[row.payer].paid += twd;
-                if (row.split === '平分') stats[row.payer].sharedPaid += twd;
-                else stats[row.payer].personal += twd;
             }
-            if (row.split === '平分' && balancesShared[row.payer] !== undefined) {
-                sharedTotalTWD += twd;
-                balancesShared[row.payer] += twd;
+
+            if (row.split === '個人') {
+                if (stats[row.payer]) stats[row.payer].personal += twd;
+                return;
             }
+
+            // 決定此筆消費的分攤對象
+            let participants = payers;
+            if (row.split === '指定') {
+                const valid = (row.splitMembers || []).filter((m) => payers.includes(m));
+                if (valid.length > 0) participants = valid;
+            }
+            if (participants.length === 0) return;
+
+            sharedTotalTWD += twd;
+            const perHead = twd / participants.length;
+
+            // 付款人先墊付全額，參與分攤者各自負擔 perHead
+            if (netBalance[row.payer] !== undefined) {
+                netBalance[row.payer] += twd;
+            }
+            participants.forEach((m) => {
+                if (netBalance[m] !== undefined) netBalance[m] -= perHead;
+                if (stats[m]) {
+                    if (participants.length === 1 && m !== row.payer) {
+                        // 幫特定旅伴 100% 代墊
+                        stats[m].personal += perHead;
+                    } else {
+                        stats[m].share += perHead;
+                    }
+                }
+            });
         });
 
         const avgShared = payers.length ? sharedTotalTWD / payers.length : 0;
         const perPerson = payers.map((name) => ({
             name,
-            share: avgShared,
+            share: stats[name].share,
             personal: stats[name].personal,
             paid: stats[name].paid,
-            total: avgShared + stats[name].personal
+            total: stats[name].share + stats[name].personal
         }));
 
         const debtors = [];
         const creditors = [];
         payers.forEach((p) => {
-            const diff = balancesShared[p] - avgShared;
+            const diff = netBalance[p];
             if (diff > 1) creditors.push({ name: p, amount: diff });
             else if (diff < -1) debtors.push({ name: p, amount: -diff });
         });
