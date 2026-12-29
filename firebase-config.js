@@ -17,14 +17,14 @@ window.APP_CONFIG = {
     IMAGE_QUALITY: 0.62,
     MAX_TRIPS_PER_USER: 20,
 
-    // 👇 請貼上您「全新 Firebase 專案」的設定值（請勿與舊的 keihan-2026 混用）
+    // ✅ 全新獨立 Firebase Spark 免費專案（tripnote-public，與舊的 keihan-2026 完全隔離）
     firebaseConfig: {
-        apiKey: "YOUR_API_KEY",
-        authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-        databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.asia-southeast1.firebasedatabase.app",
-        projectId: "YOUR_PROJECT_ID",
-        storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",
-        messagingSenderId: "YOUR_SENDER_ID",
-        appId: "YOUR_APP_ID"
+        apiKey: "AIzaSyDHc19CEjhyV4RxXOUNQesfkjDJa9WPdNE",
+        authDomain: "tripnote-public.firebaseapp.com",
+        databaseURL: "https://tripnote-public-default-rtdb.asia-southeast1.firebasedatabase.app",
+        projectId: "tripnote-public",
+        storageBucket: "tripnote-public.firebasestorage.app",
+        messagingSenderId: "857396220882",
+        appId: "1:857396220882:web:13dd5d8a46acdb030f6e0b"
     }
 };
