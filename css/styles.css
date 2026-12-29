@@ -1343,6 +1343,7 @@ body.view-mode-active .transport-date-input,
 body.view-mode-active .real-date-input { pointer-events: none !important; }
 body.view-mode-active #tab-budget select,
 body.view-mode-active #tab-budget input,
+body.view-mode-active #tab-budget .split-select,
 body.view-mode-active .luggage-select { pointer-events: none !important; appearance: none; -webkit-appearance: none; }
 
 body.view-mode-active #tab-transport .timeline-item,
