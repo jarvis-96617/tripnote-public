@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tabikaro-public-v9';
+const CACHE_NAME = 'tabikaro-public-v10';
 
 const ASSETS_TO_CACHE = [
     './',
