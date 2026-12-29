@@ -1,0 +1,61 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "userTrips": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "trips": {
+      "$tripId": {
+        ".read": "auth != null && (data.child('members').child(auth.uid).exists() || data.child('meta/ownerUid').val() === auth.uid)",
+        ".write": "auth != null && ((!data.exists() && newData.child('meta/ownerUid').val() === auth.uid) || (data.exists() && data.child('meta/ownerUid').val() === auth.uid && !newData.exists()))",
+
+        "meta": {
+          ".write": "auth != null && (root.child('trips/' + $tripId + '/members/' + auth.uid).exists() || (!data.exists() && newData.child('ownerUid').val() === auth.uid))"
+        },
+
+        "data": {
+          ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
+        },
+
+        "lock": {
+          ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
+        },
+
+        "members": {
+          "$memberUid": {
+            ".write": "auth != null && (root.child('trips/' + $tripId + '/meta/ownerUid').val() === auth.uid || ($memberUid === auth.uid && (!newData.exists() || (newData.child('inviteToken').isString() && root.child('invites/' + newData.child('inviteToken').val() + '/tripId').val() === $tripId && root.child('invites/' + newData.child('inviteToken').val() + '/active').val() === true))))"
+          }
+        }
+      }
+    },
+
+    "tripImages": {
+      "$tripId": {
+        ".read": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()",
+        "$imageId": {
+          ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists() && (!newData.exists() || (newData.child('dataUrl').isString() && newData.child('dataUrl').val().length < 220000))"
+        }
+      }
+    },
+
+    "invites": {
+      "$inviteToken": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((!data.exists() && root.child('trips/' + newData.child('tripId').val() + '/meta/ownerUid').val() === auth.uid) || (data.exists() && root.child('trips/' + data.child('tripId').val() + '/meta/ownerUid').val() === auth.uid))"
+      }
+    },
+
+    "publicShares": {
+      "$shareToken": {
+        ".read": true,
+        ".write": "auth != null && ((!data.exists() && root.child('trips/' + newData.child('tripId').val() + '/members/' + auth.uid).exists()) || (data.exists() && root.child('trips/' + data.child('tripId').val() + '/members/' + auth.uid).exists()))"
+      }
+    }
+  }
+}
