@@ -199,13 +199,65 @@
         }
     }
 
+    let desktopItineraryMode = 'kanban';
+    try {
+        desktopItineraryMode = localStorage.getItem('tripnote_desktop_mode') || 'kanban';
+    } catch (e) {}
+
+    function applyDesktopItineraryMode(mode) {
+        desktopItineraryMode = mode === 'single' ? 'single' : 'kanban';
+        try { localStorage.setItem('tripnote_desktop_mode', desktopItineraryMode); } catch (e) {}
+        document.body.classList.toggle('desktop-kanban-active', desktopItineraryMode === 'kanban');
+        const singleBtn = $('btn-mode-single');
+        const kanbanBtn = $('btn-mode-kanban');
+        const hintEl = $('desktop-mode-hint-text');
+        if (singleBtn) singleBtn.classList.toggle('active', desktopItineraryMode === 'single');
+        if (kanbanBtn) kanbanBtn.classList.toggle('active', desktopItineraryMode === 'kanban');
+        if (hintEl) {
+            hintEl.textContent =
+                desktopItineraryMode === 'kanban'
+                    ? '多日看板模式：解鎖編輯後可直接用滑鼠將行程卡片跨天拖曳'
+                    : '單日精編模式：寬版聚焦單一天行程細節，可用上方日期列快速切換';
+        }
+    }
+
+    function setupDesktopShortcuts() {
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && $('modal-root') && $('modal-root').innerHTML) {
+                closeModal();
+                return;
+            }
+            const mod = e.metaKey || e.ctrlKey;
+            if (!mod || !currentTrip || isPublicView) return;
+            const k = e.key.toLowerCase();
+            if (k === 's') {
+                e.preventDefault();
+                if (isEditMode) persistNow(true);
+                else showToast('目前為唯讀模式（點鎖頭即可解鎖編輯）');
+                return;
+            }
+            const active = document.activeElement;
+            const typing = active && (active.isContentEditable || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+            if (typing || !isEditMode) return;
+            if (k === 'z' && !e.shiftKey) {
+                e.preventDefault();
+                undoAction();
+            } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+                e.preventDefault();
+                redoAction();
+            }
+        });
+    }
+
     // =====================================================================
     // 🚀 啟動流程與 URL 參數處理 (?view= / ?invite=)
     // =====================================================================
     async function boot() {
         initDarkMode();
+        applyDesktopItineraryMode(desktopItineraryMode);
         bindGlobalButtons();
         setupConnectionLifecycle();
+        setupDesktopShortcuts();
         fetchExchangeRates();
         setSplash(35, '檢查網址與登入狀態...');
 
@@ -1081,7 +1133,7 @@
                     .join('');
 
                 return `
-                    <div class="glass-card day-card" data-day-idx="${dIdx}" style="display:${dIdx === activeDayIndex ? 'block' : 'none'};">
+                    <div class="glass-card day-card ${dIdx === activeDayIndex ? 'day-card-active' : ''}" data-day-idx="${dIdx}">
                         <div class="flex-between" style="margin-bottom:8px;">
                             <h2 class="section-title editable" contenteditable="true" data-path="day:${dIdx}" data-field="title" style="margin-bottom:0;">${S.escHtml(day.title)}</h2>
                             <div class="edit-only" style="display:flex; gap:5px; align-items:center; flex-shrink:0;">
@@ -1663,20 +1715,31 @@
         destroySortables();
         if (!isEditMode || typeof Sortable === 'undefined') return;
 
-        // 1. 行程項目排序（凍結各項目開始時間，重算 gap）
+        // 1. 行程項目排序（支援同天凍結時間重排 ＋ 電腦多日看板直接跨天拖曳！）
         document.querySelectorAll('.day-items-list').forEach((el) => {
-            const dIdx = parseInt(el.dataset.dayIdx, 10);
             sortableInstances.push(
                 new Sortable(el, {
                     animation: 150,
                     draggable: '.timeline-item',
                     handle: '.drag-handle',
+                    group: 'itinerary-days-shared',
                     forceFallback: true,
                     fallbackClass: 'sortable-drag',
                     fallbackOnBody: true,
                     onEnd(evt) {
-                        if (evt.oldIndex === evt.newIndex) return;
-                        S.reorderDayItemsFreezingStarts(currentTrip.days[dIdx].items, evt.oldIndex, evt.newIndex);
+                        const fromD = parseInt(evt.from.dataset.dayIdx, 10);
+                        const toD = parseInt(evt.to.dataset.dayIdx, 10);
+                        if (fromD === toD) {
+                            if (evt.oldIndex === evt.newIndex) return;
+                            S.reorderDayItemsFreezingStarts(currentTrip.days[fromD].items, evt.oldIndex, evt.newIndex);
+                        } else {
+                            const [moved] = currentTrip.days[fromD].items.splice(evt.oldIndex, 1);
+                            if (!moved) return;
+                            const targetArr = currentTrip.days[toD].items;
+                            const insertAt = Math.min(Math.max(0, evt.newIndex), targetArr.length);
+                            targetArr.splice(insertAt, 0, moved);
+                            showToast(`✅ 已跨天移至 Day ${toD + 1}`);
+                        }
                         renderItineraryTab();
                         initSortables();
                         hydrateVisibleThumbnails();
@@ -2474,14 +2537,22 @@
             window.location.reload();
         };
 
-        // 行程控制列
-        $('btn-back-lobby').onclick = async () => {
+        // 行程控制列與電腦左側邊欄返回按鈕
+        const backToLobby = async () => {
             if (isEditMode) {
                 await persistNow(false);
                 await B.releaseLock(currentTripId);
             }
             openLobby();
         };
+        $('btn-back-lobby').onclick = backToLobby;
+        const sidebarBack = $('btn-sidebar-back-lobby');
+        if (sidebarBack) sidebarBack.onclick = backToLobby;
+
+        const btnSingle = $('btn-mode-single');
+        const btnKanban = $('btn-mode-kanban');
+        if (btnSingle) btnSingle.onclick = () => applyDesktopItineraryMode('single');
+        if (btnKanban) btnKanban.onclick = () => applyDesktopItineraryMode('kanban');
         $('btn-toggle-edit').onclick = toggleEditMode;
         $('btn-manual-save').onclick = () => persistNow(true);
         $('btn-undo').onclick = undoAction;
