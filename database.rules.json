@@ -6,7 +6,10 @@
     "userTrips": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid"
+        "$tripId": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "!newData.exists() || (newData.hasChildren(['role', 'title', 'updatedAt']) && newData.child('title').isString() && newData.child('title').val().length <= 120 && (!newData.child('subtitle').exists() || (newData.child('subtitle').isString() && newData.child('subtitle').val().length <= 200)) && (!newData.child('coverUrl').exists() || (newData.child('coverUrl').isString() && newData.child('coverUrl').val().length <= 600)))"
+        }
       }
     },
 
@@ -16,7 +19,19 @@
         ".write": "auth != null && ((!data.exists() && newData.child('meta/ownerUid').val() === auth.uid) || (data.exists() && data.child('meta/ownerUid').val() === auth.uid && !newData.exists()))",
 
         "meta": {
-          ".write": "auth != null && (root.child('trips/' + $tripId + '/members/' + auth.uid).exists() || (!data.exists() && newData.child('ownerUid').val() === auth.uid))"
+          ".write": "auth != null && (root.child('trips/' + $tripId + '/members/' + auth.uid).exists() || (!data.exists() && newData.child('ownerUid').val() === auth.uid))",
+          "ownerUid": {
+            ".validate": "data.exists() ? newData.val() === data.val() : newData.val() === auth.uid"
+          },
+          "title": {
+            ".validate": "newData.isString() && newData.val().length <= 120"
+          },
+          "subtitle": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "coverUrl": {
+            ".validate": "newData.isString() && newData.val().length <= 600"
+          }
         },
 
         "data": {
@@ -27,34 +42,40 @@
           ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
         },
 
+        "sharesIndex": {
+          ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
+        },
+
+        "invitesIndex": {
+          ".write": "auth != null && root.child('trips/' + $tripId + '/meta/ownerUid').val() === auth.uid"
+        },
+
         "members": {
           "$memberUid": {
-            ".write": "auth != null && (root.child('trips/' + $tripId + '/meta/ownerUid').val() === auth.uid || ($memberUid === auth.uid && (!newData.exists() || (newData.child('inviteToken').isString() && root.child('invites/' + newData.child('inviteToken').val() + '/tripId').val() === $tripId && root.child('invites/' + newData.child('inviteToken').val() + '/active').val() === true))))"
+            ".write": "auth != null && (root.child('trips/' + $tripId + '/meta/ownerUid').val() === auth.uid || ($memberUid === auth.uid && (!newData.exists() || (newData.child('inviteToken').isString() && root.child('invites/' + newData.child('inviteToken').val() + '/tripId').val() === $tripId && root.child('invites/' + newData.child('inviteToken').val() + '/active').val() === true && root.child('invites/' + newData.child('inviteToken').val() + '/expiresAt').val() > now))))"
           }
         }
       }
     },
 
     "tripImages": {
-      "$tripId": {
-        ".read": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()",
-        "$imageId": {
-          ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists() && (!newData.exists() || (newData.child('dataUrl').isString() && newData.child('dataUrl').val().length < 220000))"
-        }
-      }
+      ".read": false,
+      ".write": false
     },
 
     "invites": {
       "$inviteToken": {
         ".read": "auth != null",
-        ".write": "auth != null && ((!data.exists() && root.child('trips/' + newData.child('tripId').val() + '/meta/ownerUid').val() === auth.uid) || (data.exists() && root.child('trips/' + data.child('tripId').val() + '/meta/ownerUid').val() === auth.uid))"
+        ".write": "auth != null && ((!data.exists() && root.child('trips/' + newData.child('tripId').val() + '/meta/ownerUid').val() === auth.uid) || (data.exists() && root.child('trips/' + data.child('tripId').val() + '/meta/ownerUid').val() === auth.uid))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['tripId', 'ownerUid', 'active', 'expiresAt']) && newData.child('expiresAt').isNumber())"
       }
     },
 
     "publicShares": {
       "$shareToken": {
         ".read": true,
-        ".write": "auth != null && ((!data.exists() && root.child('trips/' + newData.child('tripId').val() + '/members/' + auth.uid).exists()) || (data.exists() && root.child('trips/' + data.child('tripId').val() + '/members/' + auth.uid).exists()))"
+        ".write": "auth != null && ((!data.exists() && root.child('trips/' + newData.child('tripId').val() + '/members/' + auth.uid).exists()) || (data.exists() && root.child('trips/' + data.child('tripId').val() + '/members/' + auth.uid).exists()))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['tripId', 'ownerUid', 'updatedAt', 'snapshot']) && !newData.child('images').exists())"
       }
     }
   }
