@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tripnote-public-v6';
+const CACHE_NAME = 'tripnote-public-v7';
 
 const ASSETS_TO_CACHE = [
     './',
@@ -6,6 +6,8 @@ const ASSETS_TO_CACHE = [
     './privacy.html',
     './manifest.json',
     './icon.svg',
+    './icon-192.png',
+    './icon-512.png',
     './firebase-config.js',
     './css/styles.css',
     './js/state.js',
