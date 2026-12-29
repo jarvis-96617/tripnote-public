@@ -33,6 +33,27 @@
     let idleDisconnectTimer = null;
     let hasPendingLocalSave = false;
     let pendingRemoteTrip = null;
+    let currentChecks = {};
+    let currentLockHolder = null;
+
+    function isItemChecked(obj) {
+        if (!obj) return false;
+        if (obj.id && Object.prototype.hasOwnProperty.call(currentChecks, obj.id)) {
+            return !!currentChecks[obj.id];
+        }
+        return !!obj.completed;
+    }
+
+    // 🎯 僅就地切換 .completed class，絕不重繪整個 DOM（完全不打斷打字、不收鍵盤）
+    function applyChecksToDOM() {
+        document.querySelectorAll('[data-check-id]').forEach((el) => {
+            const id = el.dataset.checkId;
+            if (!id) return;
+            if (Object.prototype.hasOwnProperty.call(currentChecks, id)) {
+                el.classList.toggle('completed', !!currentChecks[id]);
+            }
+        });
+    }
 
     function isUserActivelyTyping() {
         const ae = document.activeElement;
@@ -50,6 +71,8 @@
         if (isEditMode && hasPendingLocalSave) return;
         lastSavedSignature = JSON.stringify(incoming);
         currentTrip = incoming;
+        undoStack = [lastSavedSignature];
+        redoStack = [];
         renderFullTrip();
         showToast('🔄 已同步旅伴的最新更新');
     }
@@ -718,6 +741,10 @@
         undoStack = [];
         redoStack = [];
         lastSavedSignature = '';
+        currentChecks = {};
+        currentLockHolder = null;
+        hasPendingLocalSave = false;
+        pendingRemoteTrip = null;
 
         document.body.classList.add('view-mode-active');
         $('public-share-banner').classList.add('hidden');
@@ -736,6 +763,10 @@
                 if (tbOff) tbOff.classList.remove('hidden');
                 setSyncStatus('cloud_off', '離線快取');
             },
+            onChecks: (checksMap) => {
+                currentChecks = checksMap || {};
+                applyChecksToDOM();
+            },
             onData: (tripData) => {
                 if (!B.isOffline()) {
                     isTripOfflineView = false;
@@ -752,6 +783,9 @@
 
                 lastSavedSignature = sig;
                 currentTrip = tripData;
+                // 🛡️ 收到遠端更新時重置復原堆疊，避免 Undo 誤刪旅伴剛加的內容！
+                undoStack = [sig];
+                redoStack = [];
                 if (currentTrip.meta.ownerUid === currentUser.uid) {
                     currentTripRole = 'owner';
                 }
@@ -778,11 +812,36 @@
                 firstLoad = false;
             },
             onLock: (lock) => {
+                currentLockHolder = lock || null;
                 if (lock && lock.deviceId !== B.getDeviceId() && isEditMode) {
+                    // 🛡️ 被強制接管：取消未送出的 debounce、保留未存草稿供下載、並自動回滾到雲端最新版消除幽靈項目！
+                    const hadUnsaved = hasPendingLocalSave;
+                    const unsavedDraft = hadUnsaved && currentTrip ? JSON.parse(JSON.stringify(currentTrip)) : null;
+                    clearTimeout(saveTimer);
+                    hasPendingLocalSave = false;
+                    pendingRemoteTrip = null;
                     disableEditUI();
-                    setSyncStatus('cloud_off', '權限已被接管', true);
-                    alert(`⚠️ 編輯權限已被「${lock.name || '其他裝置'}」接管，系統已切回唯讀模式。`);
+                    const takerName = lock.name || '其他裝置';
+                    setSyncStatus('cloud_off', `權限已被「${takerName.split(' ')[0]}」接管`, true);
+
+                    // 立刻向雲端重新拉取最新權威版本，徹底消除未存檔的幽靈項目！
+                    B.fetchTripOnce(currentTripId)
+                        .then((fresh) => {
+                            if (fresh && fresh.tripData) {
+                                currentTrip = fresh.tripData;
+                                currentChecks = fresh.checks || currentChecks;
+                                lastSavedSignature = JSON.stringify(currentTrip);
+                                undoStack = [lastSavedSignature];
+                                redoStack = [];
+                                renderFullTrip();
+                            }
+                        })
+                        .catch(() => {});
+
+                    openTakeoverNoticeModal(takerName, unsavedDraft);
+                    return;
                 }
+                updateEditToggleUI();
             },
             onMembers: (members) => {
                 currentMembers = members || {};
@@ -807,6 +866,43 @@
     // =====================================================================
     // 🔓 編輯鎖與存檔機制
     // =====================================================================
+    function openTakeoverNoticeModal(takerName, unsavedDraft) {
+        openModal(
+            `
+            <div class="modal-title">
+                <span style="color:var(--warn-color);">⚠️ 編輯權限已被接管</span>
+                <span class="material-icons-round" style="cursor:pointer;" id="m-close">close</span>
+            </div>
+            <div style="font-size:13px; line-height:1.6; margin-bottom:12px;">
+                <b>${S.escHtml(takerName)}</b> 已強制接管此行程的編輯權。<br>
+                為避免畫面不同步，系統已將您的畫面自動還原為雲端最新版本並切回唯讀模式。
+                ${unsavedDraft ? '<br><br>💡 偵測到您被接管前有尚未同步完成的編輯，可點擊下方按鈕下載草稿備份。' : ''}
+            </div>
+            <div class="modal-btn-row">
+                ${unsavedDraft ? '<button class="modal-btn" id="m-dl-draft" style="background:#d97706; color:#fff;">📥 下載未存草稿</button>' : ''}
+                <button class="modal-btn primary" id="m-ok">我知道了</button>
+            </div>`,
+            true
+        );
+        $('m-close').onclick = closeModal;
+        $('m-ok').onclick = closeModal;
+        const dlBtn = $('m-dl-draft');
+        if (dlBtn && unsavedDraft) {
+            dlBtn.onclick = () => {
+                const blob = new Blob([JSON.stringify(unsavedDraft, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `未存檔草稿_${Date.now()}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast('📥 已下載未存檔草稿 JSON');
+            };
+        }
+    }
+
     function updateEditToggleUI() {
         const btn = $('btn-toggle-edit');
         const icon = $('edit-toggle-icon');
@@ -816,6 +912,15 @@
             btn.style.background = '#d97706';
             icon.textContent = 'lock_open';
             lbl.textContent = '編輯中';
+        } else if (
+            currentLockHolder &&
+            currentLockHolder.deviceId !== B.getDeviceId() &&
+            Date.now() - (currentLockHolder.timestamp || 0) < 180000
+        ) {
+            const shortName = String(currentLockHolder.name || '旅伴').split(' ')[0].slice(0, 8);
+            btn.style.background = '#b45309';
+            icon.textContent = 'lock';
+            lbl.textContent = `${shortName}編輯中`;
         } else {
             btn.style.background = '#52525b';
             icon.textContent = 'lock';
@@ -828,7 +933,10 @@
         document.body.classList.remove('view-mode-active');
         updateEditToggleUI();
         initSortables();
-        if (undoStack.length === 0 && currentTrip) pushUndoSnapshot();
+        // 🛡️ 每次全新解鎖都以最新雲端版本作為 Undo 起點，絕不回滾到別人的舊版本！
+        undoStack = currentTrip ? [JSON.stringify(currentTrip)] : [];
+        redoStack = [];
+        hasPendingLocalSave = false;
         showToast('🔓 已解鎖編輯模式');
         setSyncStatus('edit', '編輯中');
 
@@ -936,34 +1044,17 @@
         }
     }
 
-    // 🎯 將 UI path 轉成 Firebase 單格相對路徑（專供唯讀打勾原子更新，絕不覆蓋他人的編輯！）
-    function pathToCompletedField(path) {
-        const p = path.split(':');
-        if (p[0] === 'day' && p.length === 4) return `days/${p[1]}/items/${p[3]}/completed`;
-        if (p[0] === 'day' && p.length === 6 && p[4] === 'sub') return `days/${p[1]}/items/${p[3]}/subs/${p[5]}/completed`;
-        if (p[0] === 'transport') return `transport/${p[1]}/completed`;
-        if (p[0] === 'shopping') return `shopping/${p[1]}/completed`;
-        if (p[0] === 'booking') return `todo/bookings/${p[1]}/completed`;
-        if (p[0] === 'todoPerson' && p.length === 6) return `todo/people/${p[1]}/categories/${p[3]}/items/${p[5]}/completed`;
-        return null;
-    }
-
-    // 唯讀模式下打勾改為「單格原子更新」，絕不覆蓋其他旅伴正在編輯的內容
-    function syncAtomicCheckbox(path, checkedVal) {
-        if (isPublicView || !currentTrip || !currentTripId) return;
-        if (isEditMode) {
-            markDirty();
-            return;
-        }
+    // 🎯 獨立節點核取更新：寫入 trips/{tripId}/checks/{itemId}，與行程編輯完全解耦！
+    function syncDecoupledCheckbox(itemId, checkedVal) {
+        if (isPublicView || !currentTrip || !currentTripId || !itemId) return;
         if (B.isOffline() || isTripOfflineView) {
             showToast('📴 離線中，核取狀態僅暫存於目前畫面');
             return;
         }
-        const relField = pathToCompletedField(path);
-        if (!relField) return;
-        lastSavedSignature = JSON.stringify(currentTrip);
-        B.updateTripField(currentTripId, relField, checkedVal, currentTrip)
-            .then(() => setSyncStatus('cloud_done', '核取狀態已同步'))
+        B.setItemCheck(currentTripId, itemId, checkedVal)
+            .then(() => {
+                if (!isEditMode) setSyncStatus('cloud_done', '核取狀態已同步');
+            })
             .catch(() => setSyncStatus('cloud_off', '核取同步失敗', true));
     }
 
@@ -1122,7 +1213,7 @@
                                 const subPath = `day:${dIdx}:item:${iIdx}:sub:${sIdx}`;
                                 const subNoteEmpty = !sub.note || !sub.note.trim();
                                 return `
-                                    <div class="sub-item ${sub.completed ? 'completed' : ''}" data-sub-idx="${sIdx}">
+                                    <div class="sub-item ${isItemChecked(sub) ? 'completed' : ''}" data-sub-idx="${sIdx}" data-check-id="${S.escHtml(sub.id)}">
                                         <div class="sub-drag-handle">⋮⋮</div>
                                         <div class="checkbox-wrapper" data-action="toggle-check" data-path="${subPath}">
                                             <div class="custom-checkbox"></div>
@@ -1147,7 +1238,7 @@
 
                         const hasSubs = (it.subs || []).length > 0;
                         return `
-                            <div class="timeline-item ${it.completed ? 'completed' : ''}" data-item-idx="${iIdx}">
+                            <div class="timeline-item ${isItemChecked(it) ? 'completed' : ''}" data-item-idx="${iIdx}" data-check-id="${S.escHtml(it.id)}">
                                 <div class="drag-handle">⋮⋮</div>
                                 <div class="checkbox-wrapper" data-action="toggle-check" data-path="${path}">
                                     <div class="custom-checkbox"></div>
@@ -1257,7 +1348,7 @@
             const path = `transport:${idx}`;
             const noteEmpty = !item.note || !item.note.trim();
             html += `
-                <div class="timeline-item ${item.completed ? 'completed' : ''}" data-idx="${idx}">
+                <div class="timeline-item ${isItemChecked(item) ? 'completed' : ''}" data-idx="${idx}" data-check-id="${S.escHtml(item.id)}">
                     <div class="drag-handle">⋮⋮</div>
                     <div class="checkbox-wrapper" data-action="toggle-check" data-path="${path}"><div class="custom-checkbox"></div></div>
                     <div class="transport-date-col">
@@ -1326,7 +1417,7 @@
                 const path = `shopping:${idx}`;
                 const noteEmpty = !item.note || !item.note.trim();
                 return `
-                    <div class="timeline-item ${item.completed ? 'completed' : ''}" data-idx="${idx}">
+                    <div class="timeline-item ${isItemChecked(item) ? 'completed' : ''}" data-idx="${idx}" data-check-id="${S.escHtml(item.id)}">
                         <div class="drag-handle">⋮⋮</div>
                         <div class="checkbox-wrapper" data-action="toggle-check" data-path="${path}"><div class="custom-checkbox"></div></div>
                         <div class="content-box">
@@ -1481,7 +1572,7 @@
                     const path = `booking:${idx}`;
                     const noteEmpty = !bk.note || !bk.note.trim();
                     return `
-                        <div class="timeline-item ${bk.completed ? 'completed' : ''}" data-idx="${idx}">
+                        <div class="timeline-item ${isItemChecked(bk) ? 'completed' : ''}" data-idx="${idx}" data-check-id="${S.escHtml(bk.id)}">
                             <div class="drag-handle">⋮⋮</div>
                             <div class="checkbox-wrapper" data-action="toggle-check" data-path="${path}"><div class="custom-checkbox"></div></div>
                             <div class="content-box">
@@ -1521,7 +1612,7 @@
                     .map((ti, tIdx) => {
                         const tiPath = `${catPath}:item:${tIdx}`;
                         return `
-                            <div class="timeline-item ${ti.completed ? 'completed' : ''}" data-item-idx="${tIdx}">
+                            <div class="timeline-item ${isItemChecked(ti) ? 'completed' : ''}" data-item-idx="${tIdx}" data-check-id="${S.escHtml(ti.id)}">
                                 <div class="drag-handle">⋮⋮</div>
                                 <div class="checkbox-wrapper" data-action="toggle-check" data-path="${tiPath}"><div class="custom-checkbox"></div></div>
                                 <div class="content-box">
@@ -3156,11 +3247,13 @@
             e.stopPropagation();
             if (isPublicView) return;
             const ref = resolveEntityByPath(path);
-            if (ref) {
-                ref.obj.completed = !ref.obj.completed;
+            if (ref && ref.obj) {
+                const nextVal = !isItemChecked(ref.obj);
+                ref.obj.completed = nextVal;
+                if (ref.obj.id) currentChecks[ref.obj.id] = nextVal;
                 const row = target.closest('.sub-item, .timeline-item');
-                if (row) row.classList.toggle('completed', ref.obj.completed);
-                syncAtomicCheckbox(path, ref.obj.completed);
+                if (row) row.classList.toggle('completed', nextVal);
+                syncDecoupledCheckbox(ref.obj.id, nextVal);
             }
             return;
         }
