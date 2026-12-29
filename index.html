@@ -12,7 +12,8 @@
 
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
-    <link rel="apple-touch-icon" href="icon.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+    <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -62,6 +63,11 @@
                 <div class="auth-feat"><span class="material-icons-round">group</span>邀請旅伴即時協作</div>
                 <div class="auth-feat"><span class="material-icons-round">savings</span>匯率換算與分帳</div>
                 <div class="auth-feat"><span class="material-icons-round">offline_pin</span>手機 PWA 離線可用</div>
+            </div>
+
+            <div id="auth-invite-banner" class="lobby-banner hidden" style="background:rgba(2,132,199,0.12); border-color:rgba(2,132,199,0.35); color:var(--accent-color); text-align:left; margin-bottom:14px;">
+                🤝 <b>您收到一則旅伴協作邀請！</b><br>
+                點擊下方「使用 Google 帳號登入」後，系統將自動把您加入共同編輯的旅遊行程。
             </div>
 
             <div id="inapp-browser-warning" class="lobby-banner hidden" style="text-align:left; margin-bottom:14px;">
