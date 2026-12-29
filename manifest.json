@@ -1,0 +1,18 @@
+{
+  "name": "旅圖 TripNote — 免費旅遊行程規劃",
+  "short_name": "旅圖 TripNote",
+  "description": "使用 Google 帳號登入，打造自己的手機旅遊行程、交通指南、住宿、採買、分帳記帳與待辦清單，支援旅伴即時協作。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f4f5",
+  "theme_color": "#3f3f46",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
