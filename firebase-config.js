@@ -4,8 +4,8 @@
 // =========================================================================
 
 window.APP_CONFIG = {
-    appName: '旅圖 TripNote',
-    appTagline: '專為手機打造的免費旅遊行程規劃',
+    appName: '行序 TabiKaro',
+    appTagline: '專為手機與電腦打造的免費旅遊行程規劃',
 
     // 圖片壓縮參數（存入使用者自己的 Google Drive，清晰且省空間）
     IMAGE_MAX_WIDTH: 1200,
