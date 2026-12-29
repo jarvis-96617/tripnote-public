@@ -963,9 +963,13 @@ window.TripState = (function () {
             return normalized;
         }
 
-        // 2. 舊版 2026-japan-app（LZString 壓縮 HTML）自動轉換
-        if (parsed && parsed.isCompressed && parsed.data && typeof LZString !== 'undefined') {
-            const decompressed = JSON.parse(LZString.decompressFromUTF16(parsed.data));
+        // 2. 舊版 2026-japan-app（LZString 壓縮 HTML，支援備份檔或 Firebase tripData）自動轉換
+        const compressedStr =
+            (parsed && parsed.isCompressed && parsed.data) ||
+            (parsed && parsed.compressedData) ||
+            '';
+        if (compressedStr && typeof LZString !== 'undefined') {
+            const decompressed = JSON.parse(LZString.decompressFromUTF16(compressedStr));
             const parser = new DOMParser();
             const doc = parser.parseFromString(`<div>${decompressed.html || ''}</div>`, 'text/html');
             const heroDoc = parser.parseFromString(`<div>${decompressed.heroHtml || ''}</div>`, 'text/html');
@@ -975,10 +979,22 @@ window.TripState = (function () {
             const trip = createDefaultTripData({ title, subtitle, owner, dayCount: 1 });
             trip.days = [];
 
-            const extractLinks = (el) =>
-                Array.from(el.querySelectorAll('.action-box[data-href]'))
+            const extractScopedLinks = (el, directOnly = false) => {
+                const selector = directOnly
+                    ? ':scope > .right-action-group .action-box[data-href]'
+                    : '.action-box[data-href]';
+                return Array.from(el.querySelectorAll(selector))
                     .map((b) => b.getAttribute('data-href'))
                     .filter(isSafeUrl);
+            };
+            const extractScopedImages = (el, directOnly = false) => {
+                const selector = directOnly
+                    ? ':scope > .right-action-group .photo-album-container img, :scope > .right-action-group .photo-box img'
+                    : '.photo-album-container img, .photo-box img, .receipt-thumb-wrap img';
+                return Array.from(el.querySelectorAll(selector))
+                    .map((img) => img.getAttribute('data-original-src') || img.getAttribute('src') || '')
+                    .filter((src) => isSafeUrl(src) && !src.startsWith('data:image/svg'));
+            };
 
             doc.querySelectorAll('#itinerary-days-container .day-card').forEach((card, idx) => {
                 const dayTitle = (card.querySelector('.section-title')?.textContent || `Day ${idx + 1}`).trim();
@@ -988,8 +1004,8 @@ window.TripState = (function () {
                     const dur = parseMins(el.querySelector('.duration')?.textContent || '60');
                     const travel = parseMins(el.querySelector('.travel-time')?.textContent || '15');
                     const gap = parseSignedMins(el.querySelector('.gap-mins')?.textContent || '0');
-                    const closeStart = el.querySelector('.close-time-start')?.getAttribute('value') || '';
-                    const closeEnd = el.querySelector('.close-time-end')?.getAttribute('value') || '';
+                    const closeStart = el.querySelector(':scope > .time-column .close-time-start')?.getAttribute('value') || '';
+                    const closeEnd = el.querySelector(':scope > .time-column .close-time-end')?.getAttribute('value') || '';
                     const name = (el.querySelector('.item-name-target')?.textContent || '').trim();
                     const note = (el.querySelector('.content-box > .item-note')?.textContent || '').trim();
                     const mode = (el.querySelector('.transport-icon')?.textContent || 'directions_transit').trim();
@@ -1000,8 +1016,8 @@ window.TripState = (function () {
                         note: (sub.querySelector('.sub-item-note')?.textContent || '').trim(),
                         closeStart: sub.querySelector('.close-time-start')?.getAttribute('value') || '',
                         closeEnd: sub.querySelector('.close-time-end')?.getAttribute('value') || '',
-                        links: extractLinks(sub),
-                        imageIds: []
+                        links: extractScopedLinks(sub, false),
+                        imageIds: extractScopedImages(sub, false)
                     }));
                     dayItems.push(
                         createItineraryItem({
@@ -1015,7 +1031,8 @@ window.TripState = (function () {
                             transportMode: TRANSPORT_MODES.includes(mode) ? mode : 'directions_transit',
                             travelMins: travel,
                             gapMins: gap,
-                            links: extractLinks(el),
+                            links: extractScopedLinks(el, true),
+                            imageIds: extractScopedImages(el, true),
                             subs
                         })
                     );
@@ -1030,7 +1047,8 @@ window.TripState = (function () {
                     date: el.querySelector('.transport-date-input')?.getAttribute('value') || '',
                     title: (el.querySelector('.item-name-target')?.textContent || '').trim(),
                     note: (el.querySelector('.item-note')?.textContent || '').trim(),
-                    links: extractLinks(el)
+                    links: extractScopedLinks(el, false),
+                    imageIds: extractScopedImages(el, false)
                 })
             );
 
@@ -1039,7 +1057,8 @@ window.TripState = (function () {
                     header: (el.querySelector('.section-title')?.textContent || '住宿').replace('bed', '').trim(),
                     name: (el.querySelector('.item-name-target')?.textContent || '').trim(),
                     note: (el.querySelector('.item-note')?.textContent || '').trim(),
-                    links: extractLinks(el)
+                    links: extractScopedLinks(el, false),
+                    imageIds: extractScopedImages(el, false)
                 })
             );
 
@@ -1047,7 +1066,8 @@ window.TripState = (function () {
                 createSimpleListItem('sh', (el.querySelector('.item-name-target')?.textContent || '').trim(), {
                     completed: el.classList.contains('completed'),
                     note: (el.querySelector('.item-note')?.textContent || '').trim(),
-                    links: extractLinks(el)
+                    links: extractScopedLinks(el, false),
+                    imageIds: extractScopedImages(el, false)
                 })
             );
 
@@ -1062,14 +1082,16 @@ window.TripState = (function () {
                 const currency = tr.querySelector('.curr-select option[selected]')?.getAttribute('value') || 'JPY';
                 const amtStr = tr.querySelector('.amount-input')?.getAttribute('value') || '0';
                 const amount = parseFloat(amtStr.replace(/,/g, '')) || 0;
-                return createBudgetItem({ ts, name, payer, split, currency, amount });
+                const imageIds = extractScopedImages(tr, false);
+                return createBudgetItem({ ts, name, payer, split, currency, amount, imageIds });
             });
 
             trip.todo.bookings = Array.from(doc.querySelectorAll('#booking-list .timeline-item')).map((el) =>
                 createSimpleListItem('bk', (el.querySelector('.item-name-target')?.textContent || '').trim(), {
                     completed: el.classList.contains('completed'),
                     note: (el.querySelector('.item-note')?.textContent || '').trim(),
-                    links: extractLinks(el)
+                    links: extractScopedLinks(el, false),
+                    imageIds: extractScopedImages(el, false)
                 })
             );
 
