@@ -1,30 +1,42 @@
 // =========================================================================
-// ☁️ 統一後端層：Firebase Spark 免費方案 + 本機體驗模式（Demo Mode）
-// - Google 帳號登入 (Firebase Auth)
-// - 多行程雲端同步 (Firebase Realtime Database)
-// - 壓縮圖片存入獨立 DB 節點 + IndexedDB 本地快取（免開 Blaze 付費 Storage）
-// - 旅伴即時協作邀請 (?invite=TOKEN) + 編輯鎖防搶奪
-// - 公開唯讀分享 (?view=TOKEN) 免登入瀏覽
+// ☁️ 統一後端層（正式公開加固版）：
+// - Google 登入 (Firebase Auth) + Google Drive (drive.file) 免費零流量存圖
+// - 嚴格安全隔離 + 7 天過期可作廢邀請 + 孤兒資料自動清理
+// - 單格原子更新 (updateTripField) 杜絕唯讀打勾覆蓋他人編輯
+// - 真離線快取支援（搭飛機/無訊號照常看行程）+ 閒置省連線數
+// - 一鍵刪除帳號與全部雲端資料
 // =========================================================================
 
 window.TripBackend = (function () {
     const cfg = window.APP_CONFIG || {};
     const fbCfg = cfg.firebaseConfig || {};
-    const MAX_IMAGES = cfg.MAX_IMAGES_PER_TRIP || 25;
-    const IMG_MAX_W = cfg.IMAGE_MAX_WIDTH || 760;
-    const IMG_QUALITY = cfg.IMAGE_QUALITY || 0.62;
-    const LOCK_TIMEOUT_MS = 180000; // 3 分鐘無心跳視為斷線
+    const IMG_MAX_W = cfg.IMAGE_MAX_WIDTH || 1200;
+    const IMG_QUALITY = cfg.IMAGE_QUALITY || 0.78;
+    const MAX_TRIPS = cfg.MAX_TRIPS_PER_USER || 15;
+    const INVITE_DAYS = cfg.INVITE_EXPIRE_DAYS || 7;
+    const LOCK_TIMEOUT_MS = 180000;
+    const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+    const DRIVE_FOLDER_NAME = 'TripNote Photos';
 
     let auth = null;
     let db = null;
     let mode = 'demo'; // 'firebase' | 'demo'
     let currentUser = null;
     let authCallback = null;
+    let driveAccessToken = '';
+    let driveTokenExpiresAt = 0;
+    let cachedDriveFolderId = '';
 
-    // 記憶體圖片快取，避免重複下載
-    const imageMemoryCache = new Map();
+    // 還原同分頁內尚未過期的 Drive Access Token
+    try {
+        const savedTok = sessionStorage.getItem('tn_drive_tok');
+        const savedExp = parseInt(sessionStorage.getItem('tn_drive_exp') || '0', 10);
+        if (savedTok && Date.now() < savedExp) {
+            driveAccessToken = savedTok;
+            driveTokenExpiresAt = savedExp;
+        }
+    } catch (e) {}
 
-    // Device ID（辨識同一帳號多裝置編輯鎖）
     let myDeviceId = '';
     try {
         myDeviceId = localStorage.getItem('tripnote_device_id');
@@ -47,20 +59,40 @@ window.TripBackend = (function () {
         );
     }
 
-    function getMode() {
-        return mode;
+    function getMode() { return mode; }
+    function getDeviceId() { return myDeviceId; }
+    function getCurrentUser() { return currentUser; }
+    function isOffline() { return typeof navigator !== 'undefined' && navigator.onLine === false; }
+
+    function saveDriveToken(token) {
+        if (!token) return;
+        driveAccessToken = token;
+        driveTokenExpiresAt = Date.now() + 50 * 60 * 1000; // 安全保留 50 分鐘
+        try {
+            sessionStorage.setItem('tn_drive_tok', driveAccessToken);
+            sessionStorage.setItem('tn_drive_exp', String(driveTokenExpiresAt));
+        } catch (e) {}
     }
 
-    function getDeviceId() {
-        return myDeviceId;
+    function clearDriveToken() {
+        driveAccessToken = '';
+        driveTokenExpiresAt = 0;
+        cachedDriveFolderId = '';
+        try {
+            sessionStorage.removeItem('tn_drive_tok');
+            sessionStorage.removeItem('tn_drive_exp');
+        } catch (e) {}
     }
 
-    function getCurrentUser() {
-        return currentUser;
+    function buildGoogleProvider() {
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.addScope(DRIVE_SCOPE);
+        provider.setCustomParameters({ prompt: 'select_account' });
+        return provider;
     }
 
     // =====================================================================
-    // 🔐 初始化與認證
+    // 🔐 初始化、認證與離線自動回退
     // =====================================================================
     function init(onAuthChanged) {
         authCallback = onAuthChanged;
@@ -74,12 +106,18 @@ window.TripBackend = (function () {
                 db = firebase.database();
                 mode = 'firebase';
 
-                // 處理手機 Redirect 登入回來後的錯誤（若有）
-                auth.getRedirectResult().catch((err) => {
-                    console.warn('Google Redirect 登入錯誤：', err);
-                });
+                // 捕捉 Redirect 登入回傳的 Google Drive OAuth Token
+                auth.getRedirectResult()
+                    .then((res) => {
+                        if (res && res.credential && res.credential.accessToken) {
+                            saveDriveToken(res.credential.accessToken);
+                        }
+                    })
+                    .catch((err) => console.warn('Google Redirect 登入提示：', err));
 
-                auth.onAuthStateChanged((user) => {
+                let authResolved = false;
+                auth.onAuthStateChanged(async (user) => {
+                    authResolved = true;
                     if (user) {
                         currentUser = {
                             uid: user.uid,
@@ -88,31 +126,40 @@ window.TripBackend = (function () {
                             photoURL: user.photoURL || '',
                             isDemo: false
                         };
+                        try { await localforage.setItem('tn_last_user', currentUser); } catch (e) {}
+                    } else if (isOffline()) {
+                        // 搭飛機 / 完全沒訊號時，回退上次已登入的快取使用者讓旅人看行程
+                        const cachedUser = await localforage.getItem('tn_last_user').catch(() => null);
+                        currentUser = cachedUser ? Object.assign({}, cachedUser, { isOfflineFallback: true }) : null;
                     } else {
                         currentUser = null;
                     }
                     if (authCallback) authCallback(currentUser);
                 });
+
+                // 若離線且 Firebase Auth 超過 2.5 秒無回應，立刻啟用本機快取使用者
+                setTimeout(async () => {
+                    if (!authResolved && isOffline()) {
+                        const cachedUser = await localforage.getItem('tn_last_user').catch(() => null);
+                        if (cachedUser) {
+                            currentUser = Object.assign({}, cachedUser, { isOfflineFallback: true });
+                            if (authCallback) authCallback(currentUser);
+                        }
+                    }
+                }, 2500);
                 return;
             } catch (e) {
-                console.error('Firebase 初始化失敗，切換至本機模式：', e);
+                console.error('Firebase 初始化失敗：', e);
             }
         }
 
-        // 未設定 Firebase 時停留在登入畫面（可點本機體驗模式）
         mode = 'demo';
         try {
-            if (localStorage.getItem('tripnote_demo_signed_in') === '1') {
-                currentUser = makeDemoUser();
-            } else {
-                currentUser = null;
-            }
+            currentUser = localStorage.getItem('tripnote_demo_signed_in') === '1' ? makeDemoUser() : null;
         } catch (e) {
             currentUser = null;
         }
-        setTimeout(() => {
-            if (authCallback) authCallback(currentUser);
-        }, 0);
+        setTimeout(() => { if (authCallback) authCallback(currentUser); }, 0);
     }
 
     function makeDemoUser() {
@@ -126,23 +173,20 @@ window.TripBackend = (function () {
     }
 
     async function signInWithGoogle() {
-        if (mode !== 'firebase' || !auth) {
-            throw new Error('FIREBASE_NOT_CONFIGURED');
-        }
-        const provider = new firebase.auth.GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
+        if (mode !== 'firebase' || !auth) throw new Error('FIREBASE_NOT_CONFIGURED');
+        const provider = buildGoogleProvider();
         const isStandalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
         try {
             if (isStandalone) {
                 await auth.signInWithRedirect(provider);
                 return;
             }
-            await auth.signInWithPopup(provider);
+            const res = await auth.signInWithPopup(provider);
+            if (res && res.credential && res.credential.accessToken) {
+                saveDriveToken(res.credential.accessToken);
+            }
         } catch (err) {
-            if (
-                err.code === 'auth/popup-blocked' ||
-                err.code === 'auth/operation-not-supported-in-this-environment'
-            ) {
+            if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') {
                 await auth.signInWithRedirect(provider);
             } else {
                 throw err;
@@ -150,14 +194,29 @@ window.TripBackend = (function () {
         }
     }
 
+    async function ensureDriveToken() {
+        if (driveAccessToken && Date.now() < driveTokenExpiresAt) {
+            return driveAccessToken;
+        }
+        if (mode !== 'firebase' || !auth || !auth.currentUser) {
+            throw new Error('請先登入 Google 帳號才能上傳照片至 Google 雲端硬碟。');
+        }
+        const provider = buildGoogleProvider();
+        if (currentUser && currentUser.email) {
+            provider.setCustomParameters({ login_hint: currentUser.email });
+        }
+        const res = await auth.currentUser.reauthenticateWithPopup(provider);
+        if (res && res.credential && res.credential.accessToken) {
+            saveDriveToken(res.credential.accessToken);
+            return driveAccessToken;
+        }
+        throw new Error('未能取得 Google 雲端硬碟存取權限，請再試一次。');
+    }
+
     async function enterDemoMode() {
         mode = 'demo';
         currentUser = makeDemoUser();
-        try {
-            localStorage.setItem('tripnote_demo_signed_in', '1');
-        } catch (e) {}
-
-        // 若本機還沒有任何行程，自動建立一趟豐富的範例行程
+        try { localStorage.setItem('tripnote_demo_signed_in', '1'); } catch (e) {}
         const existing = await demoGetIndex();
         if (Object.keys(existing).length === 0) {
             const sample = window.TripState.createSampleDemoTrip(currentUser);
@@ -168,43 +227,55 @@ window.TripBackend = (function () {
     }
 
     async function signOut() {
+        clearDriveToken();
+        try { await localforage.removeItem('tn_last_user'); } catch (e) {}
         if (mode === 'firebase' && auth) {
             await auth.signOut();
         } else {
             currentUser = null;
-            try {
-                localStorage.removeItem('tripnote_demo_signed_in');
-            } catch (e) {}
+            try { localStorage.removeItem('tripnote_demo_signed_in'); } catch (e) {}
             if (authCallback) authCallback(null);
         }
     }
 
-    // =====================================================================
-    // 💾 本機體驗模式 (IndexedDB via localforage) 輔助
-    // =====================================================================
-    async function demoGetIndex() {
-        return (await localforage.getItem('tn_demo_index')) || {};
-    }
-    async function demoSaveIndex(idx) {
-        await localforage.setItem('tn_demo_index', idx);
-    }
-    async function demoGetTrip(tripId) {
-        return await localforage.getItem(`tn_demo_trip_${tripId}`);
-    }
-    async function demoSaveTrip(tripId, data) {
-        await localforage.setItem(`tn_demo_trip_${tripId}`, data);
+    // 省連線數：背景閒置自動離線，回前景自動重連
+    function setConnectionActive(online) {
+        if (mode !== 'firebase' || !db) return;
+        try {
+            if (online) db.goOnline();
+            else db.goOffline();
+        } catch (e) {}
     }
 
     // =====================================================================
-    // 🗂️ 多行程 CRUD（大廳）
+    // 💾 本機體驗模式與離線快取輔助
+    // =====================================================================
+    async function demoGetIndex() { return (await localforage.getItem('tn_demo_index')) || {}; }
+    async function demoSaveIndex(idx) { await localforage.setItem('tn_demo_index', idx); }
+    async function demoGetTrip(tripId) { return await localforage.getItem(`tn_demo_trip_${tripId}`); }
+    async function demoSaveTrip(tripId, data) { await localforage.setItem(`tn_demo_trip_${tripId}`, data); }
+
+    // =====================================================================
+    // 🗂️ 多行程 CRUD（大廳）+ 行程數量上限保護
     // =====================================================================
     async function listUserTrips(uid) {
         if (mode === 'firebase' && db) {
-            const snap = await db.ref(`userTrips/${uid}`).once('value');
-            const raw = snap.val() || {};
-            return Object.entries(raw)
-                .map(([id, info]) => ({ id, ...info }))
-                .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            if (isOffline()) {
+                return (await localforage.getItem(`tn_cache_lobby_${uid}`)) || [];
+            }
+            try {
+                const snap = await db.ref(`userTrips/${uid}`).once('value');
+                const raw = snap.val() || {};
+                const list = Object.entries(raw)
+                    .map(([id, info]) => ({ id, ...info }))
+                    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+                await localforage.setItem(`tn_cache_lobby_${uid}`, list).catch(() => {});
+                return list;
+            } catch (err) {
+                const cached = await localforage.getItem(`tn_cache_lobby_${uid}`).catch(() => null);
+                if (cached) return cached;
+                throw err;
+            }
         }
         const idx = await demoGetIndex();
         return Object.entries(idx)
@@ -213,6 +284,11 @@ window.TripBackend = (function () {
     }
 
     async function createTrip(user, tripData) {
+        const existingList = await listUserTrips(user.uid);
+        if (existingList.length >= MAX_TRIPS) {
+            throw new Error(`免費版每帳號上限為 ${MAX_TRIPS} 個行程，請先刪除不需要的舊行程再建立。`);
+        }
+
         const normalized = window.TripState.normalizeTripData(tripData);
         const tripId = normalized.meta.id || window.TripState.genId('trip');
         normalized.meta.id = tripId;
@@ -224,10 +300,10 @@ window.TripBackend = (function () {
 
         const summary = {
             role: 'owner',
-            title: normalized.meta.title,
-            subtitle: normalized.meta.subtitle,
-            currency: normalized.meta.currency,
-            coverUrl: normalized.meta.coverUrl || '',
+            title: String(normalized.meta.title || '我的行程').slice(0, 120),
+            subtitle: String(normalized.meta.subtitle || '').slice(0, 200),
+            currency: normalized.meta.currency || 'JPY',
+            coverUrl: String(normalized.meta.coverUrl || '').slice(0, 600),
             dayCount: normalized.days.length,
             updatedAt: normalized.meta.updatedAt
         };
@@ -246,6 +322,7 @@ window.TripBackend = (function () {
                 data: normalized
             });
             await db.ref(`userTrips/${user.uid}/${tripId}`).set(summary);
+            await localforage.setItem(`tn_cache_${tripId}`, normalized).catch(() => {});
             return tripId;
         }
 
@@ -267,39 +344,33 @@ window.TripBackend = (function () {
         if (!sourceData) throw new Error('找不到來源行程');
 
         const cloned = JSON.parse(JSON.stringify(sourceData));
-        const newTripId = window.TripState.genId('trip');
-        cloned.meta.id = newTripId;
-        cloned.meta.title = `${cloned.meta.title || '旅程'}（副本）`;
+        cloned.meta.id = window.TripState.genId('trip');
+        cloned.meta.title = `${cloned.meta.title || '旅程'}（副本）`.slice(0, 120);
         cloned.meta.createdAt = Date.now();
         cloned.meta.updatedAt = Date.now();
-        // 複製時不重複複製原圖以避免佔用雙倍免費額度，清除圖片參考
-        stripImageIds(cloned);
-
-        await createTrip(user, cloned);
-        return newTripId;
-    }
-
-    function stripImageIds(trip) {
-        (trip.days || []).forEach((d) =>
-            (d.items || []).forEach((it) => {
-                it.imageIds = [];
-                (it.subs || []).forEach((s) => (s.imageIds = []));
-            })
-        );
-        (trip.transport || []).forEach((t) => (t.imageIds = []));
-        (trip.hotels || []).forEach((h) => (h.imageIds = []));
-        (trip.shopping || []).forEach((s) => (s.imageIds = []));
-        (trip.budget?.items || []).forEach((b) => (b.imageIds = []));
-        (trip.todo?.bookings || []).forEach((bk) => (bk.imageIds = []));
+        return await createTrip(user, cloned);
     }
 
     async function deleteOrLeaveTrip(user, tripId, role) {
+        await localforage.removeItem(`tn_cache_${tripId}`).catch(() => {});
         if (mode === 'firebase' && db) {
             if (role === 'owner') {
-                await db.ref(`tripImages/${tripId}`).remove().catch(() => {});
+                // 清理所有關聯的公開分享與協作邀請（不留孤兒垃圾資料）
+                try {
+                    const invSnap = await db.ref(`trips/${tripId}/invitesIndex`).once('value');
+                    const invTokens = Object.keys(invSnap.val() || {});
+                    for (const tok of invTokens) {
+                        await db.ref(`invites/${tok}`).remove().catch(() => {});
+                    }
+                    const shSnap = await db.ref(`trips/${tripId}/sharesIndex`).once('value');
+                    const shTokens = Object.keys(shSnap.val() || {});
+                    for (const tok of shTokens) {
+                        await db.ref(`publicShares/${tok}`).remove().catch(() => {});
+                    }
+                } catch (e) {}
                 await db.ref(`trips/${tripId}`).remove();
             } else {
-                await db.ref(`trips/${tripId}/members/${user.uid}`).remove();
+                await db.ref(`trips/${tripId}/members/${user.uid}`).remove().catch(() => {});
             }
             await db.ref(`userTrips/${user.uid}/${tripId}`).remove();
             return;
@@ -311,55 +382,101 @@ window.TripBackend = (function () {
     }
 
     // =====================================================================
-    // 🔄 即時同步與編輯鎖
+    // 🔄 即時同步、離線快取回退與單格原子更新
     // =====================================================================
-    function subscribeTrip(tripId, { onData, onLock, onMembers, onError }) {
+    function subscribeTrip(tripId, { onData, onLock, onMembers, onError, onOfflineFallback }) {
         if (mode === 'firebase' && db) {
+            // 先檢查是否完全離線 → 立刻用本機快取開啟！
+            if (isOffline()) {
+                localforage.getItem(`tn_cache_${tripId}`).then((cached) => {
+                    if (cached) {
+                        if (onOfflineFallback) onOfflineFallback();
+                        if (onData) onData(window.TripState.normalizeTripData(cached, tripId));
+                    } else if (onError) {
+                        onError(new Error('目前離線且本機尚未快取此行程，請連上網路後開啟一次即可離線瀏覽。'));
+                    }
+                });
+                return () => {};
+            }
+
+            let gotRemote = false;
             const dataRef = db.ref(`trips/${tripId}/data`);
             const lockRef = db.ref(`trips/${tripId}/lock`);
             const membersRef = db.ref(`trips/${tripId}/members`);
 
+            // 若 3.5 秒還沒收到雲端資料（如高鐵/地鐵弱網），先顯示本機快取不卡死
+            const fallbackTimer = setTimeout(async () => {
+                if (gotRemote) return;
+                const cached = await localforage.getItem(`tn_cache_${tripId}`).catch(() => null);
+                if (cached && !gotRemote) {
+                    if (onOfflineFallback) onOfflineFallback();
+                    if (onData) onData(window.TripState.normalizeTripData(cached, tripId));
+                }
+            }, 3500);
+
             const dataHandler = (snap) => {
+                gotRemote = true;
+                clearTimeout(fallbackTimer);
                 const val = snap.val();
                 if (!val) {
-                    if (onError) onError(new Error('找不到此行程，或您已無存取權限'));
+                    if (onError) onError(new Error('找不到此行程，可能已被擁有者刪除。'));
                     return;
                 }
-                if (onData) onData(window.TripState.normalizeTripData(val, tripId));
-            };
-            const lockHandler = (snap) => {
-                if (onLock) onLock(snap.val());
-            };
-            const membersHandler = (snap) => {
-                if (onMembers) onMembers(snap.val() || {});
-            };
+                const normalized = window.TripState.normalizeTripData(val, tripId);
+                localforage.setItem(`tn_cache_${tripId}`, normalized).catch(() => {});
 
-            dataRef.on('value', dataHandler, (err) => onError && onError(err));
+                // 同步更新協作者自己大廳裡的標題/副標題/天數摘要
+                if (currentUser && !currentUser.isDemo) {
+                    db.ref(`userTrips/${currentUser.uid}/${tripId}`)
+                        .update({
+                            title: String(normalized.meta.title || '我的行程').slice(0, 120),
+                            subtitle: String(normalized.meta.subtitle || '').slice(0, 200),
+                            currency: normalized.meta.currency || 'JPY',
+                            coverUrl: String(normalized.meta.coverUrl || '').slice(0, 600),
+                            dayCount: normalized.days.length,
+                            updatedAt: normalized.meta.updatedAt || Date.now()
+                        })
+                        .catch(() => {});
+                }
+                if (onData) onData(normalized);
+            };
+            const lockHandler = (snap) => { if (onLock) onLock(snap.val()); };
+            const membersHandler = (snap) => { if (onMembers) onMembers(snap.val() || {}); };
+
+            dataRef.on('value', dataHandler, async (err) => {
+                clearTimeout(fallbackTimer);
+                if (err && err.code === 'PERMISSION_DENIED') {
+                    // 已被移出協作時，順手清掉無效的大廳紀錄
+                    if (currentUser) {
+                        db.ref(`userTrips/${currentUser.uid}/${tripId}`).remove().catch(() => {});
+                    }
+                    if (onError) onError(new Error('您已無權限存取此行程（可能已被擁有者移除或行程已刪除）。'));
+                    return;
+                }
+                const cached = await localforage.getItem(`tn_cache_${tripId}`).catch(() => null);
+                if (cached) {
+                    if (onOfflineFallback) onOfflineFallback();
+                    if (onData) onData(window.TripState.normalizeTripData(cached, tripId));
+                } else if (onError) {
+                    onError(err);
+                }
+            });
             lockRef.on('value', lockHandler);
             membersRef.on('value', membersHandler);
 
             return () => {
+                clearTimeout(fallbackTimer);
                 dataRef.off('value', dataHandler);
                 lockRef.off('value', lockHandler);
                 membersRef.off('value', membersHandler);
             };
         }
 
-        // 本機模式
         demoGetTrip(tripId).then((val) => {
-            if (!val) {
-                if (onError) onError(new Error('找不到此行程'));
-                return;
-            }
+            if (!val) { if (onError) onError(new Error('找不到此行程')); return; }
             if (onData) onData(window.TripState.normalizeTripData(val, tripId));
             if (onMembers && currentUser) {
-                onMembers({
-                    [currentUser.uid]: {
-                        role: 'owner',
-                        name: currentUser.displayName,
-                        email: currentUser.email
-                    }
-                });
+                onMembers({ [currentUser.uid]: { role: 'owner', name: currentUser.displayName, email: currentUser.email } });
             }
         });
         return () => {};
@@ -368,32 +485,33 @@ window.TripBackend = (function () {
     async function saveTripData(tripId, tripData, user) {
         const clean = window.TripState.normalizeTripData(tripData, tripId);
         clean.meta.updatedAt = Date.now();
+        clean.meta.title = String(clean.meta.title || '我的行程').slice(0, 120);
+        clean.meta.subtitle = String(clean.meta.subtitle || '').slice(0, 200);
+        clean.meta.coverUrl = String(clean.meta.coverUrl || '').slice(0, 600);
 
         const summary = {
             title: clean.meta.title,
             subtitle: clean.meta.subtitle,
             currency: clean.meta.currency,
-            coverUrl: clean.meta.coverUrl || '',
+            coverUrl: clean.meta.coverUrl,
             dayCount: clean.days.length,
             updatedAt: clean.meta.updatedAt
         };
 
-        // 同步快取本機離線備份
-        try {
-            await localforage.setItem(`tn_cache_${tripId}`, clean);
-        } catch (e) {}
+        await localforage.setItem(`tn_cache_${tripId}`, clean).catch(() => {});
 
         if (mode === 'firebase' && db) {
             await db.ref(`trips/${tripId}/data`).set(clean);
+            // 僅更新允許協作者修改的欄位，絕不觸動 ownerUid
             await db.ref(`trips/${tripId}/meta`).update({
                 title: clean.meta.title,
                 subtitle: clean.meta.subtitle,
                 currency: clean.meta.currency,
-                coverUrl: clean.meta.coverUrl || '',
+                coverUrl: clean.meta.coverUrl,
                 updatedAt: clean.meta.updatedAt
             });
             if (user) {
-                await db.ref(`userTrips/${user.uid}/${tripId}`).update(summary);
+                await db.ref(`userTrips/${user.uid}/${tripId}`).update(summary).catch(() => {});
             }
             return true;
         }
@@ -405,28 +523,34 @@ window.TripBackend = (function () {
         return true;
     }
 
-    async function acquireLock(tripId, user) {
-        if (mode !== 'firebase' || !db) {
-            return { acquired: true, holder: null };
+    /**
+     * 🎯 單格原子更新：專供唯讀模式打勾使用，絕不覆蓋其他旅伴正在編輯的文字！
+     */
+    async function updateTripField(tripId, relativeDataPath, value, fullTripForLocalCache) {
+        if (fullTripForLocalCache) {
+            await localforage.setItem(`tn_cache_${tripId}`, fullTripForLocalCache).catch(() => {});
         }
+        if (mode === 'firebase' && db) {
+            await db.ref(`trips/${tripId}/data/${relativeDataPath}`).set(value);
+            return true;
+        }
+        if (fullTripForLocalCache) {
+            await demoSaveTrip(tripId, fullTripForLocalCache);
+        }
+        return true;
+    }
+
+    async function acquireLock(tripId, user) {
+        if (mode !== 'firebase' || !db) return { acquired: true, holder: null };
         const lockRef = db.ref(`trips/${tripId}/lock`);
         return new Promise((resolve, reject) => {
             lockRef.transaction(
                 (currentLock) => {
                     const now = Date.now();
-                    if (
-                        !currentLock ||
-                        currentLock.deviceId === myDeviceId ||
-                        now - (currentLock.timestamp || 0) > LOCK_TIMEOUT_MS
-                    ) {
-                        return {
-                            uid: user.uid,
-                            name: user.displayName || '旅人',
-                            deviceId: myDeviceId,
-                            timestamp: now
-                        };
+                    if (!currentLock || currentLock.deviceId === myDeviceId || now - (currentLock.timestamp || 0) > LOCK_TIMEOUT_MS) {
+                        return { uid: user.uid, name: user.displayName || '旅人', deviceId: myDeviceId, timestamp: now };
                     }
-                    return; // 中止交易，鎖在別人手上
+                    return;
                 },
                 (err, committed, snap) => {
                     if (err) return reject(err);
@@ -444,12 +568,7 @@ window.TripBackend = (function () {
     async function forceTakeoverLock(tripId, user) {
         if (mode !== 'firebase' || !db) return true;
         const lockRef = db.ref(`trips/${tripId}/lock`);
-        await lockRef.set({
-            uid: user.uid,
-            name: user.displayName || '旅人',
-            deviceId: myDeviceId,
-            timestamp: Date.now()
-        });
+        await lockRef.set({ uid: user.uid, name: user.displayName || '旅人', deviceId: myDeviceId, timestamp: Date.now() });
         lockRef.onDisconnect().remove();
         return true;
     }
@@ -474,9 +593,10 @@ window.TripBackend = (function () {
     }
 
     // =====================================================================
-    // 🖼️ 免費壓縮圖片存取（存入獨立資料庫節點 + IndexedDB 快取）
+    // 🖼️ 照片上傳：Firebase 模式存「使用者自己的 Google Drive (drive.file)」
+    //    Demo 模式存本機 IndexedDB
     // =====================================================================
-    function compressImageFile(file, maxWidth = IMG_MAX_W, quality = IMG_QUALITY) {
+    function compressToBlobAndDataUrl(file, maxWidth = IMG_MAX_W, quality = IMG_QUALITY) {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = (e) => {
@@ -491,26 +611,16 @@ window.TripBackend = (function () {
                     const canvas = document.createElement('canvas');
                     canvas.width = w;
                     canvas.height = h;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, w, h);
-
-                    // 優先 WebP（更小更省免費額度），不支援則退回 JPEG
-                    let dataUrl = canvas.toDataURL('image/webp', quality);
-                    if (!dataUrl.startsWith('data:image/webp')) {
-                        dataUrl = canvas.toDataURL('image/jpeg', quality);
-                    }
-                    // 若仍超過 180KB，降一檔品質壓縮以符合 DB 安全規則
-                    if (dataUrl.length > 180000) {
-                        dataUrl = canvas.toDataURL('image/jpeg', 0.45);
-                    }
-                    if (dataUrl.length > 210000) {
-                        const c2 = document.createElement('canvas');
-                        c2.width = Math.round(w * 0.7);
-                        c2.height = Math.round(h * 0.7);
-                        c2.getContext('2d').drawImage(img, 0, 0, c2.width, c2.height);
-                        dataUrl = c2.toDataURL('image/jpeg', 0.45);
-                    }
-                    resolve(dataUrl);
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+                    canvas.toBlob(
+                        (blob) => {
+                            if (!blob) return reject(new Error('圖片壓縮失敗'));
+                            resolve({ blob, dataUrl });
+                        },
+                        'image/jpeg',
+                        quality
+                    );
                 };
                 img.onerror = () => reject(new Error('圖片讀取失敗'));
                 img.src = e.target.result;
@@ -520,99 +630,176 @@ window.TripBackend = (function () {
         });
     }
 
-    async function uploadTripImage(tripId, file, currentTotalImages, user) {
-        if (currentTotalImages >= MAX_IMAGES) {
-            throw new Error(`免費版單趟行程上限為 ${MAX_IMAGES} 張照片，請先刪除不需要的照片再上傳。`);
+    async function findOrCreateDriveFolder(token) {
+        if (cachedDriveFolderId) return cachedDriveFolderId;
+        const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+        const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&spaces=drive`, {
+            headers: { Authorization: `Bearer ${token}` }
+        });
+        if (searchRes.status === 401) {
+            clearDriveToken();
+            throw new Error('DRIVE_TOKEN_EXPIRED');
         }
-        const dataUrl = await compressImageFile(file);
-        const imgId = window.TripState.genId('img');
-        const cacheKey = `${tripId}_${imgId}`;
+        if (!searchRes.ok) {
+            const errBody = await searchRes.text().catch(() => '');
+            if (errBody.includes('accessNotConfigured') || errBody.includes('has not been used')) {
+                throw new Error('Google Drive API 尚未在專案中啟用，請稍候片刻再試。');
+            }
+            throw new Error('無法存取 Google 雲端硬碟（HTTP ' + searchRes.status + '）');
+        }
+        const data = await searchRes.json();
+        if (data.files && data.files.length > 0) {
+            cachedDriveFolderId = data.files[0].id;
+            return cachedDriveFolderId;
+        }
+        const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                name: DRIVE_FOLDER_NAME,
+                mimeType: 'application/vnd.google-apps.folder'
+            })
+        });
+        if (!createRes.ok) throw new Error('建立 Google Drive 資料夾失敗');
+        const created = await createRes.json();
+        cachedDriveFolderId = created.id;
+        return cachedDriveFolderId;
+    }
 
-        if (mode === 'firebase' && db) {
-            await db.ref(`tripImages/${tripId}/${imgId}`).set({
-                dataUrl,
-                createdAt: Date.now(),
-                uploadedBy: user ? user.uid : ''
-            });
-        }
-        imageMemoryCache.set(cacheKey, dataUrl);
+    async function uploadToGoogleDrive(blob, filename) {
+        let token = await ensureDriveToken();
+        let folderId;
         try {
-            await localforage.setItem(`tn_img_${cacheKey}`, dataUrl);
-        } catch (e) {}
+            folderId = await findOrCreateDriveFolder(token);
+        } catch (err) {
+            if (err.message === 'DRIVE_TOKEN_EXPIRED') {
+                token = await ensureDriveToken();
+                folderId = await findOrCreateDriveFolder(token);
+            } else {
+                throw err;
+            }
+        }
+
+        const safeName = `tripnote_${Date.now()}_${(filename || 'photo').replace(/[^a-zA-Z0-9._-]/g, '')}.jpg`;
+        const metadata = { name: safeName, parents: [folderId], mimeType: 'image/jpeg' };
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', blob, safeName);
+
+        const upRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: form
+        });
+        if (!upRes.ok) throw new Error('上傳至 Google 雲端硬碟失敗（HTTP ' + upRes.status + '）');
+        const upJson = await upRes.json();
+        const fileId = upJson.id;
+
+        // 設為「知道連結即可檢視」讓旅伴與跨裝置免重登也能看縮圖
+        await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}/permissions`, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ role: 'reader', type: 'anyone' })
+        }).catch(() => {});
+
+        return {
+            imgId: `drv:${fileId}`,
+            dataUrl: `https://lh3.googleusercontent.com/d/${fileId}`
+        };
+    }
+
+    async function uploadTripImage(tripId, file) {
+        const { blob, dataUrl } = await compressToBlobAndDataUrl(file);
+        if (mode === 'firebase') {
+            return await uploadToGoogleDrive(blob, file.name);
+        }
+        // 本機體驗模式
+        const imgId = window.TripState.genId('img');
+        await localforage.setItem(`tn_img_${tripId}_${imgId}`, dataUrl);
         return { imgId, dataUrl };
     }
 
-    async function getTripImage(tripId, imgId, publicImagesMap = null) {
-        if (publicImagesMap && publicImagesMap[imgId]) {
-            return publicImagesMap[imgId];
+    async function getTripImage(tripId, imgId) {
+        if (!imgId) return null;
+        if (imgId.startsWith('drv:')) {
+            return `https://lh3.googleusercontent.com/d/${imgId.slice(4)}`;
         }
-        const cacheKey = `${tripId}_${imgId}`;
-        if (imageMemoryCache.has(cacheKey)) return imageMemoryCache.get(cacheKey);
-
+        if (imgId.startsWith('http://') || imgId.startsWith('https://')) {
+            return imgId;
+        }
         try {
-            const cached = await localforage.getItem(`tn_img_${cacheKey}`);
-            if (cached) {
-                imageMemoryCache.set(cacheKey, cached);
-                return cached;
-            }
-        } catch (e) {}
-
-        if (mode === 'firebase' && db) {
-            const snap = await db.ref(`tripImages/${tripId}/${imgId}/dataUrl`).once('value');
-            const dataUrl = snap.val();
-            if (dataUrl) {
-                imageMemoryCache.set(cacheKey, dataUrl);
-                try {
-                    await localforage.setItem(`tn_img_${cacheKey}`, dataUrl);
-                } catch (e) {}
-                return dataUrl;
-            }
+            return await localforage.getItem(`tn_img_${tripId}_${imgId}`);
+        } catch (e) {
+            return null;
         }
-        return null;
     }
 
     async function deleteTripImage(tripId, imgId) {
-        const cacheKey = `${tripId}_${imgId}`;
-        imageMemoryCache.delete(cacheKey);
-        try {
-            await localforage.removeItem(`tn_img_${cacheKey}`);
-        } catch (e) {}
-        if (mode === 'firebase' && db) {
-            await db.ref(`tripImages/${tripId}/${imgId}`).remove().catch(() => {});
+        if (!imgId) return;
+        if (imgId.startsWith('drv:')) {
+            if (driveAccessToken && Date.now() < driveTokenExpiresAt) {
+                const fileId = imgId.slice(4);
+                fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${driveAccessToken}` }
+                }).catch(() => {});
+            }
+            return;
         }
+        await localforage.removeItem(`tn_img_${tripId}_${imgId}`).catch(() => {});
     }
 
     // =====================================================================
-    // 🤝 協作邀請 (?invite=TOKEN) 與 唯讀分享 (?view=TOKEN)
+    // 🤝 7 天過期協作邀請 + 一鍵作廢 + 唯讀分享（自動附 LINE 外開參數）
     // =====================================================================
     async function createInviteLink(tripId, tripMeta, user) {
         if (mode !== 'firebase' || !db) {
-            throw new Error('協作邀請功能需先完成 Firebase 免費設定（詳見 SETUP_GUIDE.md）。');
+            throw new Error('協作邀請功能僅於 Google 雲端登入模式提供。');
         }
         const token = window.TripState.genToken(24);
+        const expiresAt = Date.now() + INVITE_DAYS * 86400000;
         await db.ref(`invites/${token}`).set({
             tripId,
-            title: tripMeta.title || '旅遊行程',
+            title: String(tripMeta.title || '旅遊行程').slice(0, 120),
             ownerUid: user.uid,
             ownerName: user.displayName || '旅人',
             active: true,
-            createdAt: Date.now()
+            createdAt: Date.now(),
+            expiresAt
         });
+        await db.ref(`trips/${tripId}/invitesIndex/${token}`).set(true);
         const base = window.location.origin + window.location.pathname;
-        return `${base}?invite=${token}`;
+        return { url: `${base}?invite=${token}&openExternalBrowser=1`, expiresAt };
+    }
+
+    async function revokeAllInvites(tripId) {
+        if (mode !== 'firebase' || !db) return 0;
+        const snap = await db.ref(`trips/${tripId}/invitesIndex`).once('value');
+        const tokens = Object.keys(snap.val() || {});
+        for (const tok of tokens) {
+            await db.ref(`invites/${tok}/active`).set(false).catch(() => {});
+        }
+        await db.ref(`trips/${tripId}/invitesIndex`).remove().catch(() => {});
+        return tokens.length;
     }
 
     async function acceptInvite(token, user) {
-        if (mode !== 'firebase' || !db) {
-            throw new Error('目前為本機體驗模式，無法加入雲端協作行程。');
-        }
+        if (mode !== 'firebase' || !db) throw new Error('目前為本機體驗模式，無法加入雲端協作行程。');
         const invSnap = await db.ref(`invites/${token}`).once('value');
         const inv = invSnap.val();
         if (!inv || !inv.active || !inv.tripId) {
-            throw new Error('此協作邀請連結無效或已失效。');
+            throw new Error('此協作邀請連結無效或已被擁有者作廢。');
+        }
+        if (inv.expiresAt && Date.now() > inv.expiresAt) {
+            throw new Error('此協作邀請連結已超過 7 天有效期，請向行程擁有者索取新連結。');
         }
         const tripId = inv.tripId;
-        // 寫入成員清單（附帶 inviteToken 通過 Firebase 安全規則驗證）
         await db.ref(`trips/${tripId}/members/${user.uid}`).set({
             role: 'editor',
             name: user.displayName || '旅伴',
@@ -621,15 +808,15 @@ window.TripBackend = (function () {
             inviteToken: token,
             joinedAt: Date.now()
         });
-        // 讀取行程 meta 加入自己的大廳清單
         const metaSnap = await db.ref(`trips/${tripId}/meta`).once('value');
         const meta = metaSnap.val() || {};
         await db.ref(`userTrips/${user.uid}/${tripId}`).set({
             role: 'editor',
-            title: meta.title || inv.title || '協作行程',
-            subtitle: meta.subtitle || '',
+            title: String(meta.title || inv.title || '協作行程').slice(0, 120),
+            subtitle: String(meta.subtitle || '').slice(0, 200),
             currency: meta.currency || 'JPY',
-            coverUrl: meta.coverUrl || '',
+            coverUrl: String(meta.coverUrl || '').slice(0, 600),
+            dayCount: 1,
             updatedAt: meta.updatedAt || Date.now()
         });
         return tripId;
@@ -641,30 +828,14 @@ window.TripBackend = (function () {
     }
 
     async function createPublicShare(tripId, tripData, selectedDayIndexes, user) {
-        if (mode !== 'firebase' || !db) {
-            throw new Error('公開唯讀分享網址需先完成 Firebase 免費設定（詳見 SETUP_GUIDE.md）。');
-        }
+        if (mode !== 'firebase' || !db) throw new Error('公開唯讀分享網址僅於 Google 雲端登入模式提供。');
         const token = window.TripState.genToken(20);
         const daysToShare =
             selectedDayIndexes && selectedDayIndexes.length
                 ? selectedDayIndexes.map((idx) => tripData.days[idx]).filter(Boolean)
                 : tripData.days;
 
-        // 僅打包指定天數的圖片，不外洩記帳/待辦/飯店私人資料
-        const imgIds = new Set();
-        daysToShare.forEach((d) =>
-            (d.items || []).forEach((it) => {
-                (it.imageIds || []).forEach((id) => imgIds.add(id));
-                (it.subs || []).forEach((s) => (s.imageIds || []).forEach((id) => imgIds.add(id)));
-            })
-        );
-
-        const imagesMap = {};
-        for (const id of imgIds) {
-            const dataUrl = await getTripImage(tripId, id);
-            if (dataUrl) imagesMap[id] = dataUrl;
-        }
-
+        // 照片存於 Google Drive，此處僅存輕量純 JSON 快照（絕不塞 base64 吃流量）
         const snapshot = {
             schemaVersion: 2,
             meta: {
@@ -687,27 +858,58 @@ window.TripBackend = (function () {
             tripId,
             ownerUid: user ? user.uid : '',
             updatedAt: Date.now(),
-            snapshot,
-            images: imagesMap
+            snapshot
         });
+        await db.ref(`trips/${tripId}/sharesIndex/${token}`).set(true);
 
         const base = window.location.origin + window.location.pathname;
-        return `${base}?view=${token}`;
+        return `${base}?view=${token}&openExternalBrowser=1`;
     }
 
     async function loadPublicShare(token) {
-        if (mode !== 'firebase' || !db) {
-            throw new Error('Firebase 尚未設定，無法載入公開分享連結。');
-        }
+        if (mode !== 'firebase' || !db) throw new Error('Firebase 尚未設定，無法載入公開分享連結。');
         const snap = await db.ref(`publicShares/${token}`).once('value');
         const val = snap.val();
-        if (!val || !val.snapshot) {
-            throw new Error('找不到此分享行程，可能已被刪除或網址不完整。');
-        }
+        if (!val || !val.snapshot) throw new Error('找不到此分享行程，可能已被刪除或網址不完整。');
         return {
-            tripData: window.TripState.normalizeTripData(val.snapshot, val.tripId || 'shared'),
-            images: val.images || {}
+            tripData: window.TripState.normalizeTripData(val.snapshot, val.tripId || 'shared')
         };
+    }
+
+    // =====================================================================
+    // 🗑️ 一鍵徹底刪除帳號與全部雲端資料
+    // =====================================================================
+    async function deleteAccountAndAllData(user) {
+        if (mode === 'demo') {
+            await localforage.clear();
+            try { localStorage.removeItem('tripnote_demo_signed_in'); } catch (e) {}
+            currentUser = null;
+            if (authCallback) authCallback(null);
+            return;
+        }
+        if (!auth || !auth.currentUser) throw new Error('尚未登入');
+
+        // 1. 刪除該帳號所有擁有的行程（含分享與邀請），退出協作行程
+        const trips = await listUserTrips(user.uid);
+        for (const t of trips) {
+            await deleteOrLeaveTrip(user, t.id, t.role || 'owner').catch(() => {});
+        }
+        await db.ref(`userTrips/${user.uid}`).remove().catch(() => {});
+        await localforage.clear().catch(() => {});
+        clearDriveToken();
+
+        // 2. 刪除 Firebase Auth 帳號（若需近期重新驗證則自動引導再驗一次）
+        try {
+            await auth.currentUser.delete();
+        } catch (err) {
+            if (err && err.code === 'auth/requires-recent-login') {
+                const provider = buildGoogleProvider();
+                await auth.currentUser.reauthenticateWithPopup(provider);
+                await auth.currentUser.delete();
+            } else {
+                throw err;
+            }
+        }
     }
 
     return {
@@ -715,16 +917,19 @@ window.TripBackend = (function () {
         getMode,
         getDeviceId,
         getCurrentUser,
+        isOffline,
         init,
         signInWithGoogle,
         enterDemoMode,
         signOut,
+        setConnectionActive,
         listUserTrips,
         createTrip,
         duplicateTrip,
         deleteOrLeaveTrip,
         subscribeTrip,
         saveTripData,
+        updateTripField,
         acquireLock,
         forceTakeoverLock,
         refreshLock,
@@ -734,10 +939,13 @@ window.TripBackend = (function () {
         getTripImage,
         deleteTripImage,
         createInviteLink,
+        revokeAllInvites,
         acceptInvite,
         removeMember,
         createPublicShare,
         loadPublicShare,
-        MAX_IMAGES
+        deleteAccountAndAllData,
+        MAX_TRIPS,
+        INVITE_DAYS
     };
 })();
