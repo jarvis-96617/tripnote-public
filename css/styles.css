@@ -1863,14 +1863,20 @@ body.public-view-mode .global-controls { display: none !important; }
 @media print {
     body, html { background: #fff !important; color: #000 !important; padding: 0 !important; }
     .trip-shell { padding-left: 0 !important; }
+    .trip-inner-wrap { max-width: none !important; padding: 0 !important; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-shadow: none !important; }
     .global-controls, .bottom-nav, .add-btn, .drag-handle, .sub-drag-handle, .day-tabs-wrapper,
     .desktop-itinerary-toolbar, .hero-back-btn, .modal-overlay, #toast-msg, .edit-only, .action-box.delete-box,
     .action-box.move-box, .action-box.photo-box:not(.has-photo), .action-box.link-box:not(.has-link),
-    .img-add-badge, .img-delete-badge, button, .close-time-wrap.close-time-empty, .close-time-clear,
+    .img-add-badge, .img-delete-badge, button:not(.split-select), .close-time-wrap.close-time-empty, .close-time-clear,
     .budget-payers-panel, .receipt-box { display: none !important; }
+    .split-select { display: inline-block !important; background: transparent !important; color: #000 !important; padding: 0 !important; font-size: 11px !important; }
     .tab-content { display: block !important; page-break-after: always; }
-    .day-card { display: block !important; page-break-inside: avoid; }
+    /* 強制解除電腦版多日看板橫向 flex 與雙欄格線，確保 A4 紙直式完整列印不切邊 */
+    #itinerary-days-container, .budget-layout, .todo-layout, #hotel-list { display: block !important; overflow: visible !important; }
+    .day-card { display: block !important; width: 100% !important; min-width: 0 !important; max-width: none !important; page-break-inside: avoid; margin-bottom: 14px !important; }
+    .budget-summary-card { position: static !important; margin-top: 12px !important; }
+    .hotel-card { margin-bottom: 12px !important; }
     .timeline-item { padding-left: 0 !important; break-inside: avoid; }
     .glass-card { border: 1px solid #e4e4e7 !important; }
     .pdf-nav-link { display: inline-flex !important; font-size: 9.5px; color: #0284c7 !important; text-decoration: underline !important; }
