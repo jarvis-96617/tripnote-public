@@ -1543,14 +1543,328 @@ body.public-view-mode .global-controls { display: none !important; }
 }
 
 /* =========================================================================
+   📱 控制列、單日顯示與電腦版元件預設（手機 < 1024px 保持純淨單欄）
+   ========================================================================= */
+.controls-main-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+}
+.controls-left {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+}
+.more-options-bar {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    flex-basis: 100%;
+    order: 3;
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--card-border);
+}
+.desktop-itinerary-toolbar { display: none; }
+.sidebar-brand, .sidebar-footer { display: none; }
+.nav-items-wrap { display: flex; width: 100%; justify-content: space-around; }
+.day-card { display: none; }
+.day-card.day-card-active { display: block; }
+
+/* =========================================================================
+   💻 電腦版桌面工作台 RWD (min-width: 1024px)
+   左側固定側邊欄 ＋ 大廳多欄網格 ＋ 多日看板跨天拖曳 ＋ 記帳/待辦/住宿雙欄
+   ========================================================================= */
+@media (min-width: 1024px) {
+    body.in-trip {
+        padding-bottom: 36px;
+    }
+
+    /* 1. 我的行程大廳：寬螢幕多欄卡片牆 */
+    .lobby-wrap {
+        max-width: 1120px;
+        padding: 28px 28px 48px;
+    }
+    .lobby-header {
+        padding: 14px 20px;
+        border-radius: 24px;
+    }
+    .lobby-actions-row {
+        max-width: 440px;
+    }
+    .trip-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+        gap: 18px;
+    }
+    .trip-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.09);
+    }
+
+    /* 2. 行程工作區：左側固定側邊欄 + 右側寬敞工作區 */
+    .trip-shell {
+        max-width: none;
+        padding-left: 236px;
+    }
+    body.public-view-mode .trip-shell {
+        padding-left: 0;
+    }
+    .trip-inner-wrap {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 16px 24px 40px;
+    }
+
+    /* 左側固定側邊欄（原本的 bottom-nav 響應式變形） */
+    .bottom-nav {
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 236px;
+        height: 100vh;
+        flex-direction: column;
+        justify-content: flex-start;
+        align-items: stretch;
+        padding: 18px 14px;
+        border-radius: 0;
+        border-top: none;
+        border-right: 1px solid var(--card-border);
+        box-shadow: 4px 0 24px rgba(0, 0, 0, 0.03);
+    }
+    .sidebar-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding-bottom: 16px;
+        margin-bottom: 12px;
+        border-bottom: 1px solid var(--card-border);
+    }
+    .sidebar-brand-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .sidebar-back-btn {
+        width: 100%;
+        padding: 9px 12px;
+        border-radius: 12px;
+        border: 1px solid var(--card-border);
+        background: rgba(128, 128, 128, 0.07);
+        color: var(--text-main);
+        font-size: 12.5px;
+        font-weight: 800;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        transition: background 0.2s ease;
+    }
+    .sidebar-back-btn:hover {
+        background: rgba(128, 128, 128, 0.14);
+    }
+    .nav-items-wrap {
+        flex-direction: column;
+        gap: 4px;
+        justify-content: flex-start;
+    }
+    .nav-item {
+        flex: 0 0 auto;
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 10px;
+        padding: 11px 14px;
+        border-radius: 14px;
+        font-size: 13.5px;
+    }
+    .nav-item:hover {
+        background: rgba(128, 128, 128, 0.08);
+    }
+    .nav-item.active {
+        background: rgba(2, 132, 199, 0.12);
+        transform: none;
+    }
+    .nav-item .material-icons-round {
+        font-size: 20px;
+        margin-bottom: 0;
+    }
+    .sidebar-footer {
+        display: block;
+        margin-top: auto;
+        padding: 12px;
+        border-radius: 14px;
+        background: rgba(128, 128, 128, 0.07);
+        font-size: 11px;
+        color: var(--text-muted);
+        font-weight: 700;
+        line-height: 1.55;
+    }
+
+    /* Hero 與工具列在桌面展開 */
+    .hero {
+        border-radius: 24px;
+        min-height: 148px;
+        padding: 18px 24px;
+        margin-bottom: 12px;
+    }
+    .hero h1 { font-size: 26px; }
+    .hero p { font-size: 13px; }
+    .hero-back-btn { display: none; }
+
+    .global-controls {
+        margin: 0 0 14px;
+        padding: 10px 16px;
+        top: 10px;
+    }
+    .controls-main-row {
+        flex-wrap: nowrap;
+        gap: 10px;
+    }
+    .mobile-only-more { display: none !important; }
+    .more-options-bar {
+        display: flex !important;
+        flex-basis: auto;
+        order: 0;
+        margin-top: 0;
+        padding-top: 0;
+        border-top: none;
+        overflow-x: visible;
+        flex-wrap: wrap;
+    }
+    .container { padding: 0; }
+
+    /* 3. 行程分頁：桌面切換工具列 ＋ 多日看板 (Kanban) */
+    .desktop-itinerary-toolbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        background: var(--glass-bg);
+        border: 1px solid var(--glass-border);
+        border-radius: 18px;
+        padding: 8px 14px;
+        margin-bottom: 14px;
+        box-shadow: var(--shadow);
+    }
+    .desktop-toolbar-hint {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--text-muted);
+    }
+    .desktop-mode-switch {
+        display: inline-flex;
+        background: rgba(128, 128, 128, 0.1);
+        padding: 3px;
+        border-radius: 50px;
+        gap: 4px;
+    }
+    .mode-switch-btn {
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        padding: 6px 14px;
+        border-radius: 50px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition: all 0.2s ease;
+    }
+    .mode-switch-btn.active {
+        background: var(--surface-solid);
+        color: var(--accent-color);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+
+    /* 多日看板模式（橫向並排所有天數，可直接跨天拖曳） */
+    body.desktop-kanban-active #day-tabs-container {
+        display: none !important;
+    }
+    body.desktop-kanban-active #itinerary-days-container {
+        display: flex;
+        gap: 16px;
+        overflow-x: auto;
+        align-items: flex-start;
+        padding: 2px 2px 14px;
+    }
+    body.desktop-kanban-active .day-card {
+        display: flex !important;
+        flex-direction: column;
+        flex: 1 0 340px;
+        min-width: 340px;
+        max-width: 440px;
+        margin-bottom: 0;
+        padding: 16px;
+    }
+    body.desktop-kanban-active .day-items-list {
+        min-height: 64px;
+    }
+    body.desktop-kanban-active #btn-add-day {
+        max-width: 240px;
+        margin-top: 12px;
+    }
+
+    /* 單日精編模式（寬版居中聚焦） */
+    body:not(.desktop-kanban-active) #tab-itinerary .day-card.day-card-active {
+        padding: 20px 24px;
+    }
+
+    /* 4. 住宿：2 欄卡片並排 */
+    #hotel-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+    }
+    #hotel-list .hotel-card { margin-bottom: 0; }
+    #btn-add-hotel { max-width: 240px; margin-top: 14px; }
+
+    /* 5. 記帳與分帳：左右雙欄（左表右結算） */
+    .budget-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.95fr);
+        gap: 16px;
+        align-items: start;
+    }
+    .budget-summary-card {
+        position: sticky;
+        top: 76px;
+    }
+
+    /* 6. 待辦：預訂類與事前準備類左右並排 */
+    .todo-layout {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        align-items: start;
+    }
+
+    /* 彈窗在電腦版居中呈現 */
+    .modal-overlay {
+        align-items: center;
+    }
+    .modal-sheet {
+        padding: 24px 22px;
+    }
+}
+
+/* =========================================================================
    🖨️ PDF 匯出 / 列印專屬排版
    ========================================================================= */
 .pdf-nav-link { display: none; }
 @media print {
     body, html { background: #fff !important; color: #000 !important; padding: 0 !important; }
+    .trip-shell { padding-left: 0 !important; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-shadow: none !important; }
     .global-controls, .bottom-nav, .add-btn, .drag-handle, .sub-drag-handle, .day-tabs-wrapper,
-    .hero-back-btn, .modal-overlay, #toast-msg, .edit-only, .action-box.delete-box,
+    .desktop-itinerary-toolbar, .hero-back-btn, .modal-overlay, #toast-msg, .edit-only, .action-box.delete-box,
     .action-box.move-box, .action-box.photo-box:not(.has-photo), .action-box.link-box:not(.has-link),
     .img-add-badge, .img-delete-badge, button, .close-time-wrap.close-time-empty, .close-time-clear,
     .budget-payers-panel, .receipt-box { display: none !important; }
