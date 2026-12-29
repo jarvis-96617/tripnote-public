@@ -38,6 +38,10 @@
           ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
         },
 
+        "checks": {
+          ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
+        },
+
         "lock": {
           ".write": "auth != null && root.child('trips/' + $tripId + '/members/' + auth.uid).exists()"
         },
