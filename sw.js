@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tripnote-public-v5';
+const CACHE_NAME = 'tripnote-public-v6';
 
 const ASSETS_TO_CACHE = [
     './',
