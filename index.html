@@ -151,9 +151,10 @@
     </section>
 
     <!-- =====================================================================
-         3️⃣ 行程工作區（6 大分頁完整功能）
+         3️⃣ 行程工作區（手機底部導覽 ↔ 電腦左側側邊欄＋多日看板工作台）
          ===================================================================== -->
     <section id="view-trip" class="trip-shell hidden">
+        <div class="trip-inner-wrap">
         <!-- 公開唯讀分享頂部提示 -->
         <div id="public-share-banner" class="public-share-banner hidden">
             <span><span class="material-icons-round" style="font-size:15px; vertical-align:middle;">visibility</span> 唯讀分享行程（僅供檢視）</span>
@@ -187,38 +188,39 @@
 
         <!-- 全域控制列 -->
         <div class="global-controls" id="global-controls">
-            <div class="flex-between" style="width:100%; gap:6px;">
-                <div class="hide-scrollbar" style="display:flex; gap:6px; overflow-x:auto;">
+            <div class="controls-main-row">
+                <div class="controls-left hide-scrollbar">
                     <button id="btn-toggle-edit" class="manual-save-btn" title="解鎖/鎖定編輯">
                         <span class="material-icons-round" id="edit-toggle-icon" style="font-size:15px;">lock</span>
                         <span id="edit-toggle-label">唯讀</span>
                     </button>
-                    <button id="btn-manual-save" class="manual-save-btn edit-only" style="background:#0284c7;" title="立即儲存">
+                    <button id="btn-manual-save" class="manual-save-btn edit-only" style="background:#0284c7;" title="立即儲存 (Ctrl/Cmd+S)">
                         <span class="material-icons-round" style="font-size:15px;">save</span>
                     </button>
-                    <button id="btn-undo" class="manual-save-btn edit-only" style="background:#71717a;" title="復原">
+                    <button id="btn-undo" class="manual-save-btn edit-only" style="background:#71717a;" title="復原 (Ctrl/Cmd+Z)">
                         <span class="material-icons-round" style="font-size:15px;">undo</span>
                     </button>
                     <button id="btn-redo" class="manual-save-btn edit-only" style="background:#71717a;" title="重做">
                         <span class="material-icons-round" style="font-size:15px;">redo</span>
                     </button>
-                    <button id="btn-toggle-more" class="manual-save-btn" style="background:#3f3f46;" title="更多選項">
+                    <button id="btn-toggle-more" class="manual-save-btn mobile-only-more" style="background:#3f3f46;" title="更多選項">
                         <span class="material-icons-round" id="more-options-icon" style="font-size:15px;">more_vert</span>
                     </button>
                 </div>
-                <div id="sync-status" style="font-size:10.5px; font-weight:800; color:var(--text-muted); display:flex; align-items:center; gap:3px; white-space:nowrap;">
+
+                <div id="more-options-bar" class="more-options-bar hide-scrollbar hidden">
+                    <button id="btn-open-share" class="manual-save-btn" style="background:#0284c7;"><span class="material-icons-round" style="font-size:14px;">share</span>分享與協作</button>
+                    <button id="btn-open-settings" class="manual-save-btn edit-only" style="background:#52525b;"><span class="material-icons-round" style="font-size:14px;">tune</span>行程設定</button>
+                    <button id="btn-trip-dark" class="manual-save-btn" style="background:#3f3f46;"><span class="material-icons-round" style="font-size:14px;">dark_mode</span>夜間</button>
+                    <button id="btn-export-pdf" class="manual-save-btn" style="background:#0d9488;"><span class="material-icons-round" style="font-size:14px;">picture_as_pdf</span>列印 PDF</button>
+                    <button id="btn-export-json" class="manual-save-btn" style="background:#d97706;"><span class="material-icons-round" style="font-size:14px;">download</span>匯出備份</button>
+                    <span id="photo-quota-pill" class="manual-save-btn" style="background:rgba(128,128,128,0.18); color:var(--text-main); cursor:default;"><span class="material-icons-round" style="font-size:14px;">add_to_drive</span><span id="photo-quota-text">Drive 存圖</span></span>
+                </div>
+
+                <div id="sync-status" style="font-size:10.5px; font-weight:800; color:var(--text-muted); display:flex; align-items:center; gap:3px; white-space:nowrap; margin-left:auto;">
                     <span class="material-icons-round" style="font-size:14px; color:#10b981;">cloud_done</span>
                     <span>已就緒</span>
                 </div>
-            </div>
-
-            <div id="more-options-bar" class="hide-scrollbar hidden" style="display:flex; gap:6px; overflow-x:auto; margin-top:8px; padding-top:8px; border-top:1px dashed var(--card-border);">
-                <button id="btn-open-share" class="manual-save-btn" style="background:#0284c7;"><span class="material-icons-round" style="font-size:14px;">share</span>分享與協作</button>
-                <button id="btn-open-settings" class="manual-save-btn edit-only" style="background:#52525b;"><span class="material-icons-round" style="font-size:14px;">tune</span>行程設定</button>
-                <button id="btn-trip-dark" class="manual-save-btn" style="background:#3f3f46;"><span class="material-icons-round" style="font-size:14px;">dark_mode</span>夜間</button>
-                <button id="btn-export-pdf" class="manual-save-btn" style="background:#0d9488;"><span class="material-icons-round" style="font-size:14px;">picture_as_pdf</span>列印 PDF</button>
-                <button id="btn-export-json" class="manual-save-btn" style="background:#d97706;"><span class="material-icons-round" style="font-size:14px;">download</span>匯出備份</button>
-                <span id="photo-quota-pill" class="manual-save-btn" style="background:rgba(128,128,128,0.2); color:var(--text-main); cursor:default;"><span class="material-icons-round" style="font-size:14px;">add_to_drive</span><span id="photo-quota-text">Drive 存圖</span></span>
             </div>
         </div>
 
@@ -226,6 +228,20 @@
         <main class="container" id="trip-tabs-root">
             <!-- 1. 行程 -->
             <div id="tab-itinerary" class="tab-content active">
+                <div id="desktop-itinerary-toolbar" class="desktop-itinerary-toolbar">
+                    <div class="desktop-toolbar-hint">
+                        <span class="material-icons-round" style="font-size:16px; color:var(--accent-color);">view_kanban</span>
+                        <span id="desktop-mode-hint-text">多日看板模式：解鎖編輯後可直接用滑鼠將行程卡片跨天拖曳</span>
+                    </div>
+                    <div class="desktop-mode-switch">
+                        <button id="btn-mode-single" class="mode-switch-btn" type="button">
+                            <span class="material-icons-round" style="font-size:15px;">view_agenda</span> 單日精編
+                        </button>
+                        <button id="btn-mode-kanban" class="mode-switch-btn active" type="button">
+                            <span class="material-icons-round" style="font-size:15px;">view_week</span> 多日看板
+                        </button>
+                    </div>
+                </div>
                 <div id="day-tabs-container" class="day-tabs-wrapper"></div>
                 <div id="itinerary-days-container"></div>
                 <button id="btn-add-day" class="add-btn primary edit-only">
@@ -259,57 +275,83 @@
 
             <!-- 5. 預算與分帳 -->
             <div id="tab-budget" class="tab-content">
-                <div class="glass-card" style="padding:10px;">
-                    <h2 class="section-title" style="margin-bottom:6px;"><span class="material-icons-round" style="font-size:18px;">receipt_long</span> 記帳與分帳系統</h2>
-                    <div class="budget-payers-panel" style="margin-bottom:8px;">
-                        <div style="font-size:11px; color:var(--text-muted); margin-bottom:5px; font-weight:800;">付款人清單：</div>
-                        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px;">
-                            <div id="payer-tags-container" style="display:inline-flex; flex-wrap:wrap; gap:5px;"></div>
-                            <button id="btn-add-payer" class="btn-nav edit-only" style="background:rgba(128,128,128,0.12); color:var(--primary-color);">+ 新增付款人</button>
+                <div class="budget-layout">
+                    <div class="glass-card budget-main-card" style="padding:12px;">
+                        <h2 class="section-title" style="margin-bottom:6px;"><span class="material-icons-round" style="font-size:18px;">receipt_long</span> 記帳明細</h2>
+                        <div class="budget-payers-panel" style="margin-bottom:8px;">
+                            <div style="font-size:11px; color:var(--text-muted); margin-bottom:5px; font-weight:800;">付款人清單：</div>
+                            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px;">
+                                <div id="payer-tags-container" style="display:inline-flex; flex-wrap:wrap; gap:5px;"></div>
+                                <button id="btn-add-payer" class="btn-nav edit-only" style="background:rgba(128,128,128,0.12); color:var(--primary-color);">+ 新增付款人</button>
+                            </div>
                         </div>
+                        <div style="display:flex; gap:6px; margin-bottom:6px;">
+                            <button id="btn-add-budget" class="add-btn edit-only" style="margin-top:0;">+ 新增記帳</button>
+                            <button id="btn-import-moze" class="add-btn edit-only" style="margin-top:0;"><span class="material-icons-round" style="font-size:16px;">upload_file</span> 匯入 MOZE CSV</button>
+                        </div>
+                        <table id="budget-table">
+                            <thead><tr><th>日期</th><th>項目</th><th>付款人</th><th>分攤</th><th>金額</th><th>發票</th></tr></thead>
+                            <tbody id="budget-tbody"></tbody>
+                        </table>
                     </div>
-                    <div style="display:flex; gap:6px; margin-bottom:6px;">
-                        <button id="btn-add-budget" class="add-btn edit-only" style="margin-top:0;">+ 新增記帳</button>
-                        <button id="btn-import-moze" class="add-btn edit-only" style="margin-top:0;"><span class="material-icons-round" style="font-size:16px;">upload_file</span> 匯入 MOZE CSV</button>
+                    <div class="glass-card budget-summary-card" style="padding:14px;">
+                        <div id="budget-result" style="line-height:1.5;"></div>
                     </div>
-                    <table id="budget-table">
-                        <thead><tr><th>日期</th><th>項目</th><th>付款人</th><th>分攤</th><th>金額</th><th>發票</th></tr></thead>
-                        <tbody id="budget-tbody"></tbody>
-                    </table>
-                    <div id="budget-result" style="margin-top:10px; padding-top:10px; border-top:2px dashed rgba(128,128,128,0.15); line-height:1.5;"></div>
                 </div>
             </div>
 
             <!-- 6. 待辦 -->
             <div id="tab-todo" class="tab-content">
-                <div class="glass-card">
-                    <h2 class="section-title"><span class="material-icons-round" style="font-size:18px;">book_online</span> 預訂類</h2>
-                    <div id="booking-list"></div>
-                    <button id="btn-add-booking" class="add-btn edit-only">+ 新增預訂項目</button>
-                </div>
-                <div class="glass-card">
-                    <div class="flex-between" style="margin-bottom:8px;">
-                        <h2 class="section-title" style="margin-bottom:0;"><span class="material-icons-round" style="font-size:18px;">luggage</span> 事前準備類</h2>
-                        <div style="display:flex; align-items:center; gap:5px;">
-                            <select id="todo-person-select" style="border:1.5px solid var(--primary-color); color:var(--primary-color); background:transparent; font-weight:800; border-radius:50px; padding:3px 10px; font-size:11.5px;"></select>
-                            <span id="btn-del-todo-person" class="material-icons-round edit-only" style="font-size:20px; color:var(--danger-color); cursor:pointer;" title="刪除此人員清單">delete</span>
-                        </div>
+                <div class="todo-layout">
+                    <div class="glass-card">
+                        <h2 class="section-title"><span class="material-icons-round" style="font-size:18px;">book_online</span> 預訂類</h2>
+                        <div id="booking-list"></div>
+                        <button id="btn-add-booking" class="add-btn edit-only">+ 新增預訂項目</button>
                     </div>
-                    <button id="btn-add-todo-person" class="add-btn primary edit-only" style="margin-bottom:8px;">+ 拷貝建立新人員清單</button>
-                    <div id="person-todo-container"></div>
-                    <button id="btn-add-todo-category" class="add-btn edit-only">+ 新增分類標題</button>
+                    <div class="glass-card">
+                        <div class="flex-between" style="margin-bottom:8px;">
+                            <h2 class="section-title" style="margin-bottom:0;"><span class="material-icons-round" style="font-size:18px;">luggage</span> 事前準備類</h2>
+                            <div style="display:flex; align-items:center; gap:5px;">
+                                <select id="todo-person-select" style="border:1.5px solid var(--primary-color); color:var(--primary-color); background:transparent; font-weight:800; border-radius:50px; padding:3px 10px; font-size:11.5px;"></select>
+                                <span id="btn-del-todo-person" class="material-icons-round edit-only" style="font-size:20px; color:var(--danger-color); cursor:pointer;" title="刪除此人員清單">delete</span>
+                            </div>
+                        </div>
+                        <button id="btn-add-todo-person" class="add-btn primary edit-only" style="margin-bottom:8px;">+ 拷貝建立新人員清單</button>
+                        <div id="person-todo-container"></div>
+                        <button id="btn-add-todo-category" class="add-btn edit-only">+ 新增分類標題</button>
+                    </div>
                 </div>
             </div>
         </main>
+        </div>
 
-        <!-- 底部導覽列 -->
+        <!-- 響應式導覽列：手機底部 6 分頁 ↔ 電腦左側固定側邊欄 -->
         <nav class="bottom-nav" id="bottom-nav">
-            <div class="nav-item active" data-tab="tab-itinerary"><span class="material-icons-round">format_list_bulleted</span>行程</div>
-            <div class="nav-item" data-tab="tab-transport"><span class="material-icons-round">directions_transit</span>交通</div>
-            <div class="nav-item" data-tab="tab-hotel"><span class="material-icons-round">bed</span>住宿</div>
-            <div class="nav-item" data-tab="tab-shopping"><span class="material-icons-round">shopping_cart</span>購物</div>
-            <div class="nav-item" data-tab="tab-budget"><span class="material-icons-round">savings</span>預算</div>
-            <div class="nav-item" data-tab="tab-todo"><span class="material-icons-round">checklist</span>待辦</div>
+            <div class="sidebar-brand">
+                <div class="sidebar-brand-row">
+                    <img src="icon.svg" alt="旅圖 TripNote" style="width:32px; height:32px; border-radius:10px;">
+                    <div>
+                        <div style="font-size:14px; font-weight:800; line-height:1.2;">旅圖 TripNote</div>
+                        <div style="font-size:10.5px; color:var(--text-muted); font-weight:700;">桌面工作台</div>
+                    </div>
+                </div>
+                <button id="btn-sidebar-back-lobby" class="sidebar-back-btn" type="button">
+                    <span class="material-icons-round" style="font-size:16px;">arrow_back</span>
+                    <span>返回我的行程</span>
+                </button>
+            </div>
+            <div class="nav-items-wrap">
+                <div class="nav-item active" data-tab="tab-itinerary"><span class="material-icons-round">format_list_bulleted</span><span>行程</span></div>
+                <div class="nav-item" data-tab="tab-transport"><span class="material-icons-round">directions_transit</span><span>交通</span></div>
+                <div class="nav-item" data-tab="tab-hotel"><span class="material-icons-round">bed</span><span>住宿</span></div>
+                <div class="nav-item" data-tab="tab-shopping"><span class="material-icons-round">shopping_cart</span><span>購物</span></div>
+                <div class="nav-item" data-tab="tab-budget"><span class="material-icons-round">savings</span><span>預算</span></div>
+                <div class="nav-item" data-tab="tab-todo"><span class="material-icons-round">checklist</span><span>待辦</span></div>
+            </div>
+            <div class="sidebar-footer">
+                <div>💡 手機／電腦即時同步</div>
+                <div>支援多日看板跨天拖曳與快捷鍵</div>
+            </div>
         </nav>
     </section>
 
